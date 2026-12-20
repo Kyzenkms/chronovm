@@ -1,12 +1,34 @@
 # ChronoVM
 
-**Lane:** Code Olympics Winter 2026 — **Sprint** (`299 / 300` official counted source lines, Python 3.11+ standard library only, zero external runtime dependencies, zero lines over 120 characters, zero semicolons, zero `lambda` assignments).
+**Time-travel concurrency debugger & bounded model checker — in 299 readable lines of pure Python.**
 
-ChronoVM is a persistent, deterministic schedule debugger and bounded model checker for concurrent shared-memory programs. It stores an immutable, SHA-256 content-addressed execution tree in SQLite so engineers can **reproduce** concurrency bugs, **rewind and fork** alternate thread schedules, **verify** full lineage integrity from the reconstructed root, **inspect verified delta traces with `WW`/`WR`/`RW` conflict markers and exact replay schedules**, **prove classic mutual-exclusion and lock-free protocols safe** (`cas` spinlock, Peterson's algorithm, 4-thread CAS leader election), and slash state-space explosion by **up to 98.94% / 54.6× smaller DB** using **CFG-independence Partial-Order Reduction (`--por`) + Thread-Symmetry Reduction (`--sym`)**.
+[![CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml/badge.svg)](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
+[![Sprint Count](https://img.shields.io/badge/Sprint-299%20%2F%20300%20lines-3fb950)](sprint_count.py)
+[![Python](https://img.shields.io/badge/Python-3.11%2B%20stdlib%20only-3776AB)](chronovm.py)
+[![Differential Checks](https://img.shields.io/badge/Differential%20runs-40%2C000%20%280%20false%20verdicts%29-a371f7)](tests/test_differential.py)
+[![Mutants](https://img.shields.io/badge/Mutants%20killed-10%20%2F%2010-d29922)](tests/test_mutations.py)
 
-## Headline Verified Benchmarks (5-Run Median, `time.perf_counter`, Closed DB Total Bytes)
+**Discipline:** Code Olympics Winter Championship 2026 — **Sprint** (`299 / 300` officially counted lines, `0` lines > 120 chars, `0` semicolons, `0` multi-imports, zero external dependencies).
 
-Environment: Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.26300-SP0`), `Intel64 Family 6 Model 151 Stepping 2`. Bounds: `max_depth=64`, `max_states=10000`.
+ChronoVM stores every explored thread interleaving inside an immutable, **SHA-256 content-addressed SQLite execution tree (WAL + FULL + FK)** so you can **reproduce** concurrency bugs deterministically, **rewind and fork** alternate schedules, **verify** full root-to-node lineage against tampering, **inspect `WW`/`WR`/`RW` conflict traces with exact replayable schedules**, **prove classic protocols safe** (CAS spinlock, Peterson's mutex, 4-thread CAS leader election), and slash state-space explosion by **up to 98.94% / 54.6× smaller DB** via **CFG-independence Partial-Order Reduction (`--por`) + Thread-Symmetry Canonicalization (`--sym`)**.
+
+![ChronoVM animated terminal demo](docs/demo.svg)
+
+## Run in 10 Seconds (Clean Checkout)
+
+```sh
+python chronovm.py demo demo.db
+python sprint_count.py
+python -m unittest discover -s tests -v
+```
+
+`demo` creates a 2-thread lost-update program in `demo.db`, explores both passing (`[0,0,0,0,1,1,1,1]`) and failing (`[0,1,0,1,0,1,0,1]`) branches, verifies both SHA-256 lineages from root, compares Full BFS vs `--por` vs `--por --sym`, and reports exact conflict counts in one JSON payload. See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for the full 75-second live demo.
+
+## State-Space Reduction (Real Verified Benchmarks)
+
+![ChronoVM Full BFS vs POR+Symmetry chart](docs/benchmarks.svg)
+
+Environment: Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.26300-SP0`), `Intel64 Family 6 Model 151 Stepping 2`. Bounds: `max_depth=64`, `max_states=10000`, 5-run median (`time.perf_counter`, closed DB total bytes).
 
 | Program | Verdict | Full BFS | **POR + Sym** | Reduction | Time (Full → POR+Sym) | DB Size (Full → POR+Sym) |
 |---|---|---:|---:|---:|---:|---:|
@@ -20,73 +42,71 @@ Environment: Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.
 | `peterson_broken.json` (reordered bug) | `fail` | 602 | **364** | **-39.53%** | 37.15 → **27.63 ms** | 225 KB → **143 KB** |
 | `bounded_counter.json` (asymmetric) | `fail` | 159 | **97** | **-38.99%** | 22.99 → **22.61 ms** | 73.7 KB → **57.3 KB** |
 
-## Live Trace Example — Reordered Peterson's Algorithm (`peterson_broken.json`)
+## Architecture
 
-Swapping `store flag; store turn` to `store turn; store flag` breaks mutual exclusion. ChronoVM automatically finds the failing interleaving, prints every register/memory delta, marks `WW`/`WR`/`RW` conflicts, and emits a replayable `schedule=[...]`:
-
-```text
- 0  T0@0   set 1 1         r1:0->1
- ...
- 3  T0@1   store 1 3       mem[3]:0->1
- 4  T1@2   store 3 3       mem[3]:1->0  <-- WW conflict mem[3] w/ T0
- 5  T1@3   store 1 2       mem[2]:0->1
- ...
- 9  T0@2   store 1 1       mem[1]:0->1  <-- RW conflict mem[1] w/ T1
-10  T0@3   load 2 2        r2:0->1      <-- WR conflict mem[2] w/ T1
-12  T0@6   load 2 3        r2:1->0      <-- WR conflict mem[3] w/ T1
- ...
-18  T0@10  store 0 0       mem[0]:0->1  <-- RW conflict mem[0] w/ T1
-22  T1@12  store 0 0       mem[0]:1->1  <-- WW conflict mem[0] w/ T0
-RESULT: mem[0]=1 (exp 2) -> FAIL [7 conflicts] schedule=[0,1,1,0,1,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,0,0,1,1,1,1]
+```mermaid
+flowchart LR
+    P["Program JSON (1-4 threads, 7 opcodes incl. cas)"] --> V["Strict Validator (no bool, 64-bit bounds)"]
+    V --> CFG["Backward CFG Fixpoint (_cfg_rw)"]
+    V --> SYM["Canonical Bytecode Groups (_gids)"]
+    V --> DB["SQLite WAL + FULL + FK (SHA-256 DAG)"]
+    CFG --> EXP["BFS Explorer (--por + cycle proviso, --sym orbit key)"]
+    SYM --> EXP
+    EXP --> DB
+    DB --> LIN["Root-to-Node Replay Verifier (_lineage)"]
+    LIN --> TR["Trace Renderer (delta + WW/WR/RW + schedule)"]
 ```
+
+Every node ID is `sha256(canon([parent_id, tid, next_state]))` rooted at `sha256(canon([program, expected, init_state]))`. Neither `verify` nor `trace` trusts stored hashes or JSON blobs: `_lineage()` validates canonical metadata, checks for parent cycles, reconstructs the root, and deterministically replays every instruction from step 0.
 
 ## Verification Rigor (Zero Production Logic in Tests)
 
+CI runs every commit across **Ubuntu & Windows × Python 3.11, 3.12, 3.13** (6 jobs): `sprint_count.py`, stdlib-only & `<= 120`-char check, full 34-test suite, standalone `zipapp` `.pyz` build, and live CLI verification on `demo`, `peterson_broken.json`, and `cas_leader_4t.json`.
+
 - **`tests/test_acceptance.py`** (`7/7`): unmodified original contract suite.
-- **`tests/test_adversarial.py`** (`14/14`): bool rejections, 64-bit wrap, SQLite tampering & cycles, crash durability (`os._exit(0)`), CLI error exit codes.
+- **`tests/test_adversarial.py`** (`14/14`): bool rejections, 64-bit wrap, SQLite tampering & cycles, post-commit `os._exit(0)` crash durability, CLI error exit codes.
 - **`tests/test_v2_innovations.py`** (`7/7`): `cas` semantics, spinlock proof, multi-thread POR, cycle proviso, conflict tracing, tampered trace rejection.
 - **`tests/test_differential.py`** (`4/4`): **10,000 randomized 1–4 thread programs × 4 modes (40,000 runs)** against an independent exhaustive BFS reference + 200 end-to-end SQLite DB differential checks (**zero false `safe` or `fail` verdicts**).
-- **`tests/test_mutations.py`** (`2/2`): classic protocol suite (`peterson`, `peterson_broken`, `mutex_3t`, `cas_leader_4t` with exact schedule replay check) + **10 / 10 targeted code mutants killed**.
+- **`tests/test_mutations.py`** (`2/2`): classic protocol suite (`peterson`, `peterson_broken`, `mutex_3t`, `cas_leader_4t` with exact schedule replay) + **10 / 10 targeted code mutants killed**.
 
-## Quickstart Commands
+Full raw evidence and methodology: [EVIDENCE.md](EVIDENCE.md) and [SPEC.md](SPEC.md).
 
-See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for the 75-second live demo script.
+## Copy-Paste Protocol Commands
 
-```powershell
-# 1. Official Sprint line counter & full test suite
-python sprint_count.py
-python -m unittest discover -s tests -v
-
-# 2. Lost-update demo (BFS + POR + POR+Sym + verified conflict trace)
-python chronovm.py demo demo.db
-python chronovm.py trace demo.db <FAILING_NODE>
-
-# 3. Classic mutual exclusion & lock-free CAS protocols
+```sh
+# Prove classic Peterson's Mutual Exclusion SAFE
 python chronovm.py init peterson.db examples/peterson.json
 python chronovm.py explore peterson.db <ROOT> --depth 64 --states 10000 --por --sym
 
+# Catch 1-line reordered Peterson's bug + WW/WR/RW conflict trace + replay schedule
 python chronovm.py init pbroken.db examples/peterson_broken.json
 python chronovm.py explore pbroken.db <ROOT> --depth 64 --states 10000 --por --sym
 python chronovm.py trace pbroken.db <FAILING_NODE>
+python chronovm.py verify pbroken.db <FAILING_NODE>
 
+# 4-thread lock-free CAS leader election: 5,265 -> 56 states (-98.94%)
 python chronovm.py init leader.db examples/cas_leader_4t.json
 python chronovm.py explore leader.db <ROOT> --depth 64 --states 10000 --por --sym
 ```
 
-## Architecture & Prior Art
+## Prior Art & Differentiation
 
-- **Prior art:** [Harmony](https://harmony.cs.cornell.edu/), [SPIN](https://spinroot.com/), [Microsoft Coyote](https://microsoft.github.io/coyote/), [Frontrun](https://github.com/lucaswiman/frontrun), [dpor-concurrency-model-checker](https://github.com/Aly700/dpor-concurrency-model-checker), [rr](https://rr-project.org/), [Antithesis](https://antithesis.com/).
-- **Differentiation:** Combines SQLite WAL+FULL+FK persistence, SHA-256 content-addressed DAG with replay-from-root integrity verification, hardware-style `cas`, static CFG-independence ample-set POR with BFS cycle proviso, thread-symmetry canonicalization, and accurate `WW`/`WR`/`RW` conflict tracing with replayable schedules in **299 readable stdlib-only lines**.
+| System | Focus | Size / Dependencies | Key Difference vs ChronoVM |
+|---|---|---|---|
+| [SPIN](https://spinroot.com/) / [Harmony](https://harmony.cs.cornell.edu/) | Full model checkers | Large C/Python systems | Richer languages & liveness; no built-in SHA-256 SQLite time-travel DAG |
+| [Coyote](https://microsoft.github.io/coyote/) / [Frontrun](https://github.com/lucaswiman/frontrun) | Runtime interleaving | Libraries / runtimes | Test real .NET/Python code; no persistent content-addressed proof tree |
+| [rr](https://rr-project.org/) / [Antithesis](https://antithesis.com/) | Record/replay / fuzz | OS/hypervisor infra | Production binaries; heavy platform requirements |
+| **ChronoVM** | **Persistent model checker** | **299 lines, stdlib only** | **Combines SQLite WAL+FULL+FK, SHA-256 replay-verified DAG, `cas`, CFG-POR + cycle proviso, thread symmetry, and `WW`/`WR`/`RW` conflict tracing in one readable file** |
 
 ## Honest Limitations
 
-- Deterministic 7-opcode register VM (1–4 threads, 1–64 instructions/thread, 16 signed 64-bit memory slots); not a native OS process debugger, Python thread interceptor, or distributed model checker.
+- Deterministic 7-opcode register VM (`1–4` threads, `1–64` instructions/thread, `16` signed 64-bit memory slots); not a native OS debugger, live Python thread interceptor, or distributed model checker.
 - `trace` tracks per-address last-writer / last-reader `WW`/`WR`/`RW` conflicts along one trace (not full lock-aware Lamport vector-clock happens-before).
 - `--por` uses static CFG reachability (conservative; no dynamic DPOR sleep sets or wakeup trees); `--sym` groups only identical canonical thread code.
 - `safe` checks terminal invariant `mem[0] == expected` only, not liveness or spin-loop termination.
-- Single-writer SQLite only; SHA-256 detects corruption/partial tampering, not consistent rewriting of both `meta` and every hash.
+- Single-writer SQLite only; SHA-256 detects corruption and partial tampering, not consistent rewriting of both `meta` and every hash.
 - Crash durability test checks post-commit `os._exit(0)`, not physical power-loss durability.
 
 ## AI Disclosure
 
-ChronoVM (`chronovm.py`), example JSON protocols, verification/differential/mutation test suites (`tests/`), `README.md`, `EVIDENCE.md`, and `DEMO_SCRIPT.md` were developed with AI coding assistance during the Code Olympics Winter 2026 competition window. All code, line counts, differential proofs, mutation scores, demos, and benchmarks were executed and verified directly on Python 3.13.3.
+ChronoVM (`chronovm.py`), example JSON protocols, verification/differential/mutation test suites (`tests/`), SVG demos (`docs/`), CI workflow (`.github/workflows/ci.yml`), `README.md`, `EVIDENCE.md`, and `DEMO_SCRIPT.md` were developed with AI coding assistance during the Code Olympics Winter 2026 competition window. All code, line counts, differential proofs, mutation scores, demos, and benchmarks were executed and verified directly.

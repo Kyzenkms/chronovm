@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Official Sprint line count (<= 300)
+        run: python sprint_count.py
+
+      - name: Style & stdlib-only check
+        shell: python
+        run: |
+          import ast, pathlib, sys
+          src = pathlib.Path("chronovm.py").read_text(encoding="utf-8")
+          lines = src.splitlines()
+          over120 = [(i + 1, len(l)) for i, l in enumerate(lines) if len(l) > 120]
+          assert not over120, f"Lines over 120 chars: {over120}"
+          tree = ast.parse(src)
+          stdlib = set(sys.stdlib_module_names)
+          for node in ast.walk(tree):
+              if isinstance(node, ast.Import):
+                  for alias in node.names:
+                      assert alias.name.split(".")[0] in stdlib, f"Non-stdlib import: {alias.name}"
+              elif isinstance(node, ast.ImportFrom) and node.module:
+                  assert node.module.split(".")[0] in stdlib, f"Non-stdlib import: {node.module}"
+          print("OK: 0 lines > 120 chars, stdlib-only imports verified")
+
+      - name: Full test suite (acceptance, adversarial, 40k differential, 10 mutants)
+        run: python -m unittest discover -s tests -v
+
+      - name: Standalone zipapp build & live protocol smoke test
+        shell: python
+        run: |
+          import json, pathlib, shutil, subprocess, sys, tempfile, zipapp
+          with tempfile.TemporaryDirectory() as tmp:
+              t = pathlib.Path(tmp)
+              stage = t / "pkg"
+              stage.mkdir()
+              shutil.copy2("chronovm.py", stage / "__main__.py")
+              pyz = t / "chronovm.pyz"
+              zipapp.create_archive(stage, pyz)
+              # 1. demo
+              r = subprocess.run([sys.executable, str(pyz), "demo", str(t / "d.db")], capture_output=True, text=True, check=True)
+              d = json.loads(r.stdout)
+              assert d["verified"] == {"failing": True, "successful": True}
+              assert d["explore"]["status"] == "fail"
+              # 2. peterson_broken fail + verify + trace
+              pb = t / "pb.db"
+              root = json.loads(subprocess.run([sys.executable, str(pyz), "init", str(pb), "examples/peterson_broken.json"], capture_output=True, text=True, check=True).stdout)["root"]
+              ex = json.loads(subprocess.run([sys.executable, str(pyz), "explore", str(pb), root, "--depth", "64", "--states", "10000", "--por", "--sym"], capture_output=True, text=True, check=True).stdout)
+              assert ex["status"] == "fail" and ex["visited"] == 364, ex
+              ver = json.loads(subprocess.run([sys.executable, str(pyz), "verify", str(pb), ex["node"]], capture_output=True, text=True, check=True).stdout)
+              assert ver["valid"] is True, ver
+              # 3. cas_leader_4t safe (56 states vs 5265 full BFS)
+              ld = t / "ld.db"
+              lroot = json.loads(subprocess.run([sys.executable, str(pyz), "init", str(ld), "examples/cas_leader_4t.json"], capture_output=True, text=True, check=True).stdout)["root"]
+              lex = json.loads(subprocess.run([sys.executable, str(pyz), "explore", str(ld), lroot, "--depth", "64", "--states", "10000", "--por", "--sym"], capture_output=True, text=True, check=True).stdout)
+              assert lex["status"] == "safe" and lex["visited"] == 56, lex
+              print("OK: zipapp + demo + peterson_broken + cas_leader_4t verified")

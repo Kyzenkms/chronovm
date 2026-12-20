@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 390" width="880" height="390" role="img" aria-label="ChronoVM state-space reduction chart comparing Full BFS vs POR plus Symmetry across 9 verified concurrent protocols">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .border { fill: none; stroke: #30363d; stroke-width: 1.5; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #e6edf3; }
+      .sub { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; fill: #8b949e; }
+      .label { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; fill: #e6edf3; }
+      .val { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; fill: #c9d1d9; }
+      .pct { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 700; fill: #3fb950; }
+      .safe { fill: #3fb950; }
+      .fail { fill: #f85149; }
+      .grid { stroke: #21262d; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="388" rx="12" class="bg" />
+  <rect x="1" y="1" width="878" height="388" rx="12" class="border" />
+
+  <!-- Header -->
+  <text x="24" y="34" class="title">State-Space Reduction — Full BFS vs. CFG-POR + Thread Symmetry</text>
+  <text x="24" y="54" class="sub">Log-scale visual comparison (exact counts printed) · Python 3.13.3 · max_depth=64, max_states=10,000 · 5-run median</text>
+
+  <!-- Legend -->
+  <rect x="520" y="22" width="12" height="12" rx="3" fill="#484f58" />
+  <text x="538" y="32" class="sub">Full BFS</text>
+  <rect x="612" y="22" width="12" height="12" rx="3" fill="#3fb950" />
+  <text x="630" y="32" class="sub">POR+Sym (safe)</text>
+  <rect x="742" y="22" width="12" height="12" rx="3" fill="#f85149" />
+  <text x="760" y="32" class="sub">POR+Sym (fail)</text>
+
+  <!-- Gridlines (x=220..690 => log10(10)=1 to log10(10000)=4, width=470) -->
+  <!-- x = 220 + (log10(v)-1)/3 * 470 -->
+  <g>
+    <line x1="220" y1="74" x2="220" y2="352" class="grid" />
+    <line x1="376.7" y1="74" x2="376.7" y2="352" class="grid" />
+    <line x1="533.3" y1="74" x2="533.3" y2="352" class="grid" />
+    <line x1="690" y1="74" x2="690" y2="352" class="grid" />
+    <text x="220" y="368" text-anchor="middle" class="sub">10</text>
+    <text x="376.7" y="368" text-anchor="middle" class="sub">100</text>
+    <text x="533.3" y="368" text-anchor="middle" class="sub">1,000</text>
+    <text x="690" y="368" text-anchor="middle" class="sub">10,000 states</text>
+  </g>
+
+  <!-- Rows (y step = 30, start y = 84) -->
+  <!-- 1. cas_leader_4t: 5265 (w=426.3), 56 (w=117.2), -98.94% (54.6x DB) -->
+  <g transform="translate(0,80)">
+    <text x="208" y="14" text-anchor="end" class="label">cas_leader_4t (safe)</text>
+    <rect x="220" y="1" width="426" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="117" height="9" rx="3" fill="#3fb950" />
+    <text x="654" y="10" class="val">5,265</text>
+    <text x="344" y="21" class="val">56</text>
+    <text x="720" y="15" class="pct">-98.94% · 54.6× DB</text>
+  </g>
+
+  <!-- 2. lost_update_4t: 9681 (w=467.8), 153 (w=185.6), -98.42% (47.1x DB) -->
+  <g transform="translate(0,110)">
+    <text x="208" y="14" text-anchor="end" class="label">lost_update_4t (fail)</text>
+    <rect x="220" y="1" width="468" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="186" height="9" rx="3" fill="#f85149" />
+    <text x="694" y="10" class="val">9,681</text>
+    <text x="413" y="21" class="val">153</text>
+    <text x="720" y="15" class="pct">-98.42% · 47.1× DB</text>
+  </g>
+
+  <!-- 3. mutex_3t: 1659 (w=347.8), 90 (w=149.5), -94.58% (11.4x DB) -->
+  <g transform="translate(0,140)">
+    <text x="208" y="14" text-anchor="end" class="label">mutex_3t (safe)</text>
+    <rect x="220" y="1" width="348" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="150" height="9" rx="3" fill="#3fb950" />
+    <text x="575" y="10" class="val">1,659</text>
+    <text x="377" y="21" class="val">90</text>
+    <text x="720" y="15" class="pct">-94.58% · 11.4× DB</text>
+  </g>
+
+  <!-- 4. lost_update_3t: 533 (w=270.6), 46 (w=103.8), -91.37% (5.7x DB) -->
+  <g transform="translate(0,170)">
+    <text x="208" y="14" text-anchor="end" class="label">lost_update_3t (fail)</text>
+    <rect x="220" y="1" width="271" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="104" height="9" rx="3" fill="#f85149" />
+    <text x="498" y="10" class="val">533</text>
+    <text x="331" y="21" class="val">46</text>
+    <text x="720" y="15" class="pct">-91.37% · 5.7× DB</text>
+  </g>
+
+  <!-- 5. mutex_fixed: 137 (w=178.1), 34 (w=83.3), -75.18% -->
+  <g transform="translate(0,200)">
+    <text x="208" y="14" text-anchor="end" class="label">mutex_fixed (safe)</text>
+    <rect x="220" y="1" width="178" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="83" height="9" rx="3" fill="#3fb950" />
+    <text x="405" y="10" class="val">137</text>
+    <text x="310" y="21" class="val">34</text>
+    <text x="720" y="15" class="pct">-75.18%</text>
+  </g>
+
+  <!-- 6. lost_update: 41 (w=96.0), 15 (w=27.6), -63.41% -->
+  <g transform="translate(0,230)">
+    <text x="208" y="14" text-anchor="end" class="label">lost_update (fail)</text>
+    <rect x="220" y="1" width="96" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="28" height="9" rx="3" fill="#f85149" />
+    <text x="323" y="10" class="val">41</text>
+    <text x="255" y="21" class="val">15</text>
+    <text x="720" y="15" class="pct">-63.41%</text>
+  </g>
+
+  <!-- 7. peterson: 333 (w=238.5), 195 (w=202.1), -41.44% -->
+  <g transform="translate(0,260)">
+    <text x="208" y="14" text-anchor="end" class="label">peterson (safe)</text>
+    <rect x="220" y="1" width="239" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="202" height="9" rx="3" fill="#3fb950" />
+    <text x="466" y="10" class="val">333</text>
+    <text x="429" y="21" class="val">195</text>
+    <text x="720" y="15" class="pct">-41.44%</text>
+  </g>
+
+  <!-- 8. peterson_broken: 602 (w=278.8), 364 (w=244.6), -39.53% -->
+  <g transform="translate(0,290)">
+    <text x="208" y="14" text-anchor="end" class="label">peterson_broken (fail)</text>
+    <rect x="220" y="1" width="279" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="245" height="9" rx="3" fill="#f85149" />
+    <text x="506" y="10" class="val">602</text>
+    <text x="472" y="21" class="val">364</text>
+    <text x="720" y="15" class="pct">-39.53%</text>
+  </g>
+
+  <!-- 9. bounded_counter: 159 (w=188.2), 97 (w=154.6), -38.99% -->
+  <g transform="translate(0,320)">
+    <text x="208" y="14" text-anchor="end" class="label">bounded_counter (fail)</text>
+    <rect x="220" y="1" width="188" height="9" rx="3" fill="#484f58" />
+    <rect x="220" y="12" width="155" height="9" rx="3" fill="#f85149" />
+    <text x="415" y="10" class="val">159</text>
+    <text x="382" y="21" class="val">97</text>
+    <text x="720" y="15" class="pct">-38.99%</text>
+  </g>
+</svg>

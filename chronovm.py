@@ -22,6 +22,7 @@ def _digest(obj):
 
 
 def _req_int(v, lo, hi, lbl):
+    # Reject bool explicitly because isinstance(True, int) is True in Python.
     if not isinstance(v, int) or isinstance(v, bool) or (lo is not None and v < lo) or (hi is not None and v > hi):
         raise ValueError(f"invalid {lbl}: {v!r}")
     return v
@@ -69,8 +70,10 @@ def _step_state(prog, st, tid):
     elif op == "load": regs[ins[1]] = mem[ins[2]]
     elif op == "store": mem[ins[2]] = regs[ins[1]]
     elif op == "cas":
+        # Atomic compare-and-swap writes new value iff mem matches expected; always returns old value.
         old = mem[ins[3]]
         mem[ins[3]], regs[ins[1]] = (regs[ins[2]] if old == regs[ins[1]] else old), old
+    # Signed 64-bit two's-complement wrap keeps arithmetic deterministic across runtimes.
     elif op == "add": regs[ins[1]] = ((regs[ins[1]] + ins[2] + (1 << 63)) & MASK64) - (1 << 63)
     elif op == "jnz" and regs[ins[1]] != 0: nxt["pc"][tid] = ins[2]
     elif op == "halt": nxt["halted"][tid] = True
@@ -78,6 +81,7 @@ def _step_state(prog, st, tid):
 
 
 def _cfg_rw(prog):
+    # Backward CFG fixpoint: conservative sets of memory slots reachable by each thread from each pc.
     res = []
     for code in prog:
         r = [{i[2]} if i[0] == "load" else ({i[3]} if i[0] == "cas" else set()) for i in code]
@@ -99,6 +103,7 @@ def _parse_meta(conn):
         raise ValueError("invalid metadata")
     prog, mem = _check_prog(json.loads(rows["program"])), _check_mem(json.loads(rows["memory"]))
     exp = _req_int(json.loads(rows["expected"]), MIN_I64, MAX_I64, "expected")
+    # Require canonical JSON text so whitespace or key reordering cannot bypass hash/meta checks.
     if (rows["program"], rows["memory"], rows["expected"]) != (_canon(prog), _canon(mem), _canon(exp)):
         raise ValueError("non-canonical metadata")
     return prog, mem, exp, rows["root"]
@@ -125,12 +130,14 @@ class VM:
             raise ValueError(f"database not found: {self.path}")
         self._conn, self._closed = sqlite3.connect(str(self.path), isolation_level=None), False
         try:
+            # Enforce FK lineage integrity, durable commits, and WAL crash consistency.
             for pr in ("foreign_keys=ON", "synchronous=FULL", "journal_mode=WAL"):
                 self._conn.execute(f"PRAGMA {pr}")
             self._program, self._memory, self._expected, self.root = _parse_meta(self._conn)
         except Exception as exc:
             self.close()
             raise ValueError(f"invalid database: {exc}") from exc
+        # Group threads with identical canonical bytecode for exact thread-symmetry reduction.
         cp = [_canon(c) for c in self._program]
         self._gids, self._rw = [cp.index(c) for c in cp], _cfg_rw(self._program)
 
@@ -166,6 +173,7 @@ class VM:
     def _key(self, st, sym):
         if not sym:
             return _canon(st)
+        # Orbit canonicalization: sort thread local states within identical bytecode groups.
         return _canon([st["mem"], sorted((self._gids[t], st["pc"][t], st["regs"][t], st["halted"][t])
                                          for t in range(len(self._program)))])
 
@@ -187,6 +195,7 @@ class VM:
         return cid
 
     def _lineage(self, node):
+        # Reconstruct and replay the entire root-to-node history instead of trusting stored hashes.
         prog, mem, exp, meta_root = _parse_meta(self._conn)
         init = _init_state(len(prog), mem)
         root = _digest([prog, exp, init])
@@ -229,6 +238,7 @@ class VM:
             if op in ("load", "store", "cas"):
                 a, w = (ins[3] if op == "cas" else ins[2]), op != "load"
                 if prev["mem"][a] != nxt["mem"][a] or w: d[f"mem[{a}]"] = [prev["mem"][a], nxt["mem"][a]]
+                # Chronological conflict classification: WW (write->write), WR (write->read), RW (read->write).
                 pw, prs = lw.get(a), [r for r in lr.get(a, ()) if r != tid]
                 if pw is not None and pw != tid: cf = {"addr": a, "with_tid": pw, "kind": "WW" if w else "WR"}
                 elif w and prs: cf = {"addr": a, "with_tid": max(prs), "kind": "RW"}
@@ -258,6 +268,7 @@ class VM:
                     ins[3] if ins[0] == "cas" else ins[2], ins[0] != "load")
                 indep = a is None or not any(a in self._rw[o][1][cur["pc"][o]] or (
                     w and a in self._rw[o][0][cur["pc"][o]]) for o in en if o != tid)
+                # Static ample-set POR with BFS cycle proviso: skip singleton reduction if target already in seen.
                 if indep and (k := self._key(s := _step_state(self._program, cur, tid), sym)) not in seen:
                     cands = [(tid, s, k)]
                     break
