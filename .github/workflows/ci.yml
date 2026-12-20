@@ -45,7 +45,7 @@ jobs:
                   assert node.module.split(".")[0] in stdlib, f"Non-stdlib import: {node.module}"
           print("OK: 0 lines > 120 chars, 0 semicolons, stdlib-only imports verified")
 
-      - name: Full test suite (42 tests: acceptance, adversarial, 40k differential, 12 mutants, v6 integrity)
+      - name: "Full test suite (42 tests, 40k differential, 12 mutants, v6 integrity)"
         run: python -m unittest discover -s tests -v
 
       - name: Standalone zipapp build & live protocol smoke test
