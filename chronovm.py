@@ -70,7 +70,7 @@ def _step_state(prog, st, tid):
     elif op == "load": regs[ins[1]] = mem[ins[2]]
     elif op == "store": mem[ins[2]] = regs[ins[1]]
     elif op == "cas":
-        # Atomic compare-and-swap writes new value iff mem matches expected; always returns old value.
+        # Atomic compare-and-swap writes new value iff mem matches expected. Always returns old value.
         old = mem[ins[3]]
         mem[ins[3]], regs[ins[1]] = (regs[ins[2]] if old == regs[ins[1]] else old), old
     # Signed 64-bit two's-complement wrap keeps arithmetic deterministic across runtimes.
@@ -99,7 +99,7 @@ def _cfg_rw(prog):
 
 def _parse_meta(conn):
     rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-    if set(rows) != {"program", "memory", "expected", "root"}:
+    if set(rows) != {"program", "memory", "expected", "root"} or not all(isinstance(v, str) for v in rows.values()):
         raise ValueError("invalid metadata")
     prog, mem = _check_prog(json.loads(rows["program"])), _check_mem(json.loads(rows["memory"]))
     exp = _req_int(json.loads(rows["expected"]), MIN_I64, MAX_I64, "expected")
@@ -116,8 +116,7 @@ def _in_tx(conn, stmts):
             (conn.executemany if isinstance(params, list) else conn.execute)(sql, params)
         conn.execute("COMMIT")
     except Exception:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
+        if conn.in_transaction: conn.execute("ROLLBACK")
         raise
 
 
@@ -147,7 +146,7 @@ class VM:
         exp, target = _req_int(expected, MIN_I64, MAX_I64, "expected"), Path(path)
         if target.exists() and (target.is_dir() or target.stat().st_size > 0):
             raise ValueError(f"refusing to overwrite: {target}")
-        init, root = _init_state(len(prog), mem), _digest([prog, exp, _init_state(len(prog), mem)])
+        init, root = (s := _init_state(len(prog), mem)), _digest([prog, exp, s])
         meta = [("program", _canon(prog)), ("memory", _canon(mem)), ("expected", _canon(exp)), ("root", root)]
         conn = sqlite3.connect(str(target), isolation_level=None)
         try:
@@ -171,34 +170,35 @@ class VM:
         return row
 
     def _key(self, st, sym):
-        if not sym:
-            return _canon(st)
+        if not sym: return _canon(st)
         # Orbit canonicalization: sort thread local states within identical bytecode groups.
         return _canon([st["mem"], sorted((self._gids[t], st["pc"][t], st["regs"][t], st["halted"][t])
                                          for t in range(len(self._program)))])
 
-    def state(self, node):
-        try:
-            st = json.loads(self._row("state", node)[0])
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"corrupt state: {node!r}") from exc
-        if not isinstance(st, dict) or set(st) != {"pc", "regs", "mem", "halted"}:
-            raise ValueError(f"invalid state: {node!r}")
-        return st
+    # Always reconstruct via _lineage so corrupted roots, ancestors, or states can never leak out.
+    def state(self, node): return self._lineage(node)[2]
 
     def parent(self, node): return self._row("parent", node)[0]
+
+    def _persist(self, pend):
+        if self._closed: raise ValueError("database closed")
+        if not pend: return
+        _in_tx(self._conn, [("INSERT OR IGNORE INTO nodes VALUES(?,?,?,?)", pend)])
+        for nid, par, tid, raw in pend:
+            if self._row("parent,tid,state", nid) != (par, tid, raw): raise ValueError(f"corrupt node: {nid!r}")
 
     def step(self, node, tid):
         nxt = _step_state(self._program, self.state(node), tid)
         cid = _digest([node, tid, nxt])
-        _in_tx(self._conn, [("INSERT OR IGNORE INTO nodes VALUES(?,?,?,?)", [(cid, node, tid, _canon(nxt))])])
+        self._persist([(cid, node, tid, _canon(nxt))])
+        self._lineage(cid)
         return cid
 
     def _lineage(self, node):
+        if self._closed: raise ValueError("database closed")
         # Reconstruct and replay the entire root-to-node history instead of trusting stored hashes.
         prog, mem, exp, meta_root = _parse_meta(self._conn)
-        init = _init_state(len(prog), mem)
-        root = _digest([prog, exp, init])
+        init, root = (s := _init_state(len(prog), mem)), _digest([prog, exp, s])
         if meta_root != root or meta_root != self.root:
             raise ValueError("root mismatch")
         chain, seen, cur = [], set(), node
@@ -208,12 +208,10 @@ class VM:
             row = self._row("parent,tid,state", cur)
             chain.append((cur, *row))
             cur = row[0]
-        if chain[-1] != (root, None, None, _canon(init)):
-            raise ValueError("corrupt root")
+        if chain[-1] != (root, None, None, _canon(init)): raise ValueError("corrupt root")
         state, prev, entries = init, root, []
         for cid, par, tid, raw in reversed(chain[:-1]):
-            if par != prev or isinstance(tid, bool) or not isinstance(tid, int):
-                raise ValueError("corrupt link")
+            if par != prev or isinstance(tid, bool) or not isinstance(tid, int): raise ValueError("corrupt link")
             nxt = _step_state(prog, state, tid)
             if raw != _canon(nxt) or cid != _digest([par, tid, nxt]):
                 raise ValueError("hash mismatch")
@@ -258,7 +256,8 @@ class VM:
             cid, cur, dep = q.popleft()
             if all(cur["halted"]):
                 if cur["mem"][0] != self._expected:
-                    if pend: _in_tx(self._conn, [("INSERT OR IGNORE INTO nodes VALUES(?,?,?,?)", pend)])
+                    self._persist(pend)
+                    self._lineage(cid)
                     return {"status": "fail", "node": cid, "visited": len(seen)}
                 continue
             en, cands = [t for t in range(len(self._program)) if not cur["halted"][t]], None
@@ -282,7 +281,8 @@ class VM:
                 nid = _digest([cid, tid, nxt])
                 pend.append((nid, cid, tid, _canon(nxt)))
                 q.append((nid, nxt, dep + 1))
-        if pend: _in_tx(self._conn, [("INSERT OR IGNORE INTO nodes VALUES(?,?,?,?)", pend)])
+        self._persist(pend)
+        if not trunc: self._lineage(node)
         return {"status": "unknown" if trunc else "safe", "node": None, "visited": len(seen)}
 
 

@@ -32,7 +32,9 @@ jobs:
           src = pathlib.Path("chronovm.py").read_text(encoding="utf-8")
           lines = src.splitlines()
           over120 = [(i + 1, len(l)) for i, l in enumerate(lines) if len(l) > 120]
+          semis = [(i + 1, l) for i, l in enumerate(lines) if ";" in l]
           assert not over120, f"Lines over 120 chars: {over120}"
+          assert not semis, f"Semicolons found: {semis}"
           tree = ast.parse(src)
           stdlib = set(sys.stdlib_module_names)
           for node in ast.walk(tree):
@@ -41,9 +43,9 @@ jobs:
                       assert alias.name.split(".")[0] in stdlib, f"Non-stdlib import: {alias.name}"
               elif isinstance(node, ast.ImportFrom) and node.module:
                   assert node.module.split(".")[0] in stdlib, f"Non-stdlib import: {node.module}"
-          print("OK: 0 lines > 120 chars, stdlib-only imports verified")
+          print("OK: 0 lines > 120 chars, 0 semicolons, stdlib-only imports verified")
 
-      - name: Full test suite (acceptance, adversarial, 40k differential, 10 mutants)
+      - name: Full test suite (42 tests: acceptance, adversarial, 40k differential, 12 mutants, v6 integrity)
         run: python -m unittest discover -s tests -v
 
       - name: Standalone zipapp build & live protocol smoke test

@@ -5,7 +5,7 @@ Record your terminal cleanly (no cuts, no precomputed output). Every command run
 ```powershell
 # 0. Show Sprint rule compliance (5s)
 python sprint_count.py
-# Expected: 299 TOTAL of 300: inside the limit
+# Expected: 297 TOTAL of 300: inside the limit
 
 # 1. Reproduce a 2-thread lost update + rewind/fork + auto-discover bug (10s)
 python chronovm.py demo demo.db
@@ -30,11 +30,11 @@ python chronovm.py explore leader.db <LEADER_ROOT> --depth 64 --states 10000 --p
 # 5. Show tamper detection (5s) + test suite summary (10s)
 python chronovm.py verify pbroken.db <FAILING_NODE>
 python -m unittest discover -s tests -q
-# Expected: 34 tests OK (incl. 10,000-program differential proof + 10/10 mutants killed)
+# Expected: 42 tests OK (incl. 40k differential runs, 12/12 mutants killed, v6 integrity tests)
 ```
 
 ## Talking Points While Recording
-- **"One 299-line Python file, zero external packages, zero lines over 120 chars, zero semicolons."**
-- **"Every node in SQLite is SHA-256 content-addressed; `verify` and `trace` replay from the reconstructed root without mutating the DB."**
+- **"One 297-line Python file, zero external packages, zero lines over 120 chars, zero semicolons."**
+- **"Every node in SQLite is SHA-256 content-addressed; `state`, `step`, `explore`, `verify`, and `trace` reconstruct and verify lineage from the root — a corrupted DB can never return `SAFE`, a poisoned child, or an invalid witness."**
 - **"Our CFG-independence POR + thread-symmetry dedup cuts 4-thread search spaces by 98.4%–98.9% and DB size up to 54.6×."**
 - **"We differentially tested against an independent exhaustive oracle across 10,000 random programs × 4 modes (40,000 runs) with zero soundness bugs — and killed 10/10 targeted code mutants."**

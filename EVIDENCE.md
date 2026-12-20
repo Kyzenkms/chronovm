@@ -19,3 +19,23 @@
   - `peterson_broken.json`: Full `602` / `37.15 ms` / `225,280 B` → **POR+Sym `364` (-39.53%) / `27.63 ms` (max `32.40 ms`) / `143,360 B`** (`fail`)
   - `bounded_counter.json`: Full `159` / `22.99 ms` / `73,728 B` → **POR+Sym `97` (-38.99%) / `22.61 ms` / `57,344 B`** (`fail`)
 - **Lane:** **Sprint** (`299 / 300`, stdlib only).
+
+## v6 Integrity Hardening & Updated Benchmarks
+
+- **Defects resolved (`297 / 300` counted lines, `0` > 120 chars, `0` semicolons, `0` multi-imports):**
+  1. `VM.state(node)` now reconstructs state via `self._lineage(node)[2]` instead of raw `json.loads()`, eliminating false `SAFE` verdicts on corrupted roots, ancestors, metadata, or states.
+  2. `VM._lineage()` and `VM._persist()` explicitly guard `self._closed` and raise `ValueError("database closed")` (instead of `sqlite3.ProgrammingError`).
+  3. `VM._parse_meta()` verifies all metadata values are strings (rejecting SQLite BLOB tampering with `ValueError` instead of `TypeError`).
+  4. `VM._persist(pend)` verifies every persisted `(parent, tid, state)` row after `INSERT OR IGNORE` so pre-existing poisoned child rows are caught on `step()` and all 4 `(por, sym)` modes of `explore()` (including `SAFE`/`UNKNOWN` returns).
+  5. `VM.step()` verifies `self._lineage(cid)` before returning `cid`; `VM.explore()` verifies `self._lineage(cid)` before returning any `fail` witness and `self._lineage(node)` before returning `safe`.
+- **Verification:** `42 / 42` tests passing (34 preserved + 8 new in `tests/test_v6_integrity.py`, **12 / 12 mutants killed** incl. 2 v6 integrity mutants, **40,000 differential runs** with `0` false verdicts).
+- **v6 5-run median benchmarks** (Python 3.13.3, Windows 11, closed DB bytes in KiB = bytes/1024, `max_depth=64`, `max_states=10000`):
+  - `cas_leader_4t.json` (`safe`): `5,265 -> 56` (`-98.94%`), `299.77 -> 16.96 ms` (`17.7x`), `1,964.0 -> 36.0 KiB` (`54.6x`)
+  - `lost_update_4t.json` (`fail`): `9,681 -> 153` (`-98.42%`), `515.92 -> 23.50 ms` (`22.0x`), `3,580.0 -> 76.0 KiB` (`47.1x`)
+  - `mutex_3t.json` (`safe`): `1,659 -> 90` (`-94.58%`), `83.73 -> 19.01 ms` (`4.4x`), `592.0 -> 52.0 KiB` (`11.4x`)
+  - `lost_update_3t.json` (`fail`): `533 -> 46` (`-91.37%`), `34.62 -> 15.49 ms` (`2.2x`), `204.0 -> 36.0 KiB` (`5.7x`)
+  - `mutex_fixed.json` (`safe`): `137 -> 34` (`-75.18%`), `19.80 -> 15.12 ms`, `68.0 -> 32.0 KiB`
+  - `lost_update.json` (`fail`): `41 -> 15` (`-63.41%`), `15.02 -> 14.79 ms`, `32.0 -> 20.0 KiB`
+  - `peterson.json` (`safe`): `333 -> 195` (`-41.44%`), `25.33 -> 21.43 ms`, `128.0 -> 88.0 KiB`
+  - `peterson_broken.json` (`fail`): `602 -> 364` (`-39.53%`), `34.71 -> 26.40 ms`, `220.0 -> 140.0 KiB`
+  - `bounded_counter.json` (`fail`): `159 -> 97` (`-38.99%`), `21.34 -> 19.53 ms`, `72.0 -> 56.0 KiB`
