@@ -1,6 +1,6 @@
 # ChronoVM
 
-**Lane:** Code Olympics Winter 2026 — Sprint (Python 3.11+ standard library only, zero external runtime dependencies, 279 official counted source lines, max line length 120).
+**Lane:** Code Olympics Winter 2026 — Sprint (Python 3.11+ standard library only, zero external runtime dependencies, 283 official counted source lines, max line length 120).
 
 ChronoVM is a persistent, deterministic schedule debugger for exploring shared-memory interleavings in small programs. It stores an immutable, content-addressed execution tree in SQLite so you can step, rewind, fork alternate thread schedules, verify lineage integrity from the reconstructed root, and run bounded BFS exploration to find invariant failures.
 
@@ -10,7 +10,7 @@ ChronoVM is a persistent, deterministic schedule debugger for exploring shared-m
 - [rr](https://rr-project.org/) — record-and-replay debugger for native Linux processes.
 - [Antithesis](https://antithesis.com/) — deterministic simulation testing platform.
 
-ChronoVM does not invent deterministic replay or schedule search. It focuses on usable persistent branching and bounded BFS schedule exploration in a single small stdlib-only file (`chronovm.py`, 279 counted lines).
+ChronoVM does not invent deterministic replay or schedule search. It focuses on usable persistent branching and bounded BFS schedule exploration in a single small stdlib-only file (`chronovm.py`, 283 counted lines).
 
 ## Supported Scope
 
@@ -45,7 +45,9 @@ python chronovm.py verify demo.db <NODE_ID>
 python chronovm.py explore demo.db <NODE_ID> --depth 32 --states 10000
 
 # Create and step through a custom program JSON ({program, memory, expected})
-python chronovm.py init custom.db program.json
+python chronovm.py init custom.db examples/bounded_counter.json
+python chronovm.py explore custom.db <ROOT_ID> --depth 32 --states 10000
+python chronovm.py explore custom.db <ROOT_ID> --depth 2 --states 10000
 python chronovm.py step custom.db <NODE_ID> 0
 python chronovm.py parent custom.db <NODE_ID>
 
@@ -78,7 +80,7 @@ reopened.close()
 
 ## Architecture & Decisions
 
-- **Single module (`chronovm.py`)**: keeps validation, pure transition logic, SQLite persistence, lineage verification, BFS search, and CLI readable together in 279 counted lines.
+- **Single module (`chronovm.py`)**: keeps validation, pure transition logic, SQLite persistence, lineage verification, BFS search, and CLI readable together in 283 counted lines.
 - **Explicit transactions (`isolation_level=None`)**: every `step` and `explore` batch commits inside `BEGIN IMMEDIATE` / `COMMIT` with rollback on error; invalid calls never touch disk.
 - **Stored initial memory in `meta`**: allows `verify()` to reconstruct the true root state independently of the `nodes` table and detect root tampering.
 - **Full-state dedup in BFS**: prevents redundant exploration and infinite loops while checking whether `depth >= max_depth` actually excludes an *unseen* successor before returning `unknown`.
@@ -88,7 +90,7 @@ reopened.close()
 
 Environment: Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.26300-SP0`), Intel64 Family 6 Model 151 Stepping 2 (12 cores).
 
-- **Line count (`python sprint_count.py`)**: `279 / 300` (`chronovm.py`), max line length 120, 0 external runtime dependencies.
+- **Line count (`python sprint_count.py`)**: `283 / 300` (`chronovm.py`), max line length 120, 0 external runtime dependencies.
 - **Tests (`python -m unittest discover -s tests -v`)**: 21/21 passing (7 acceptance + 14 adversarial).
 - **Benchmark** (`VM.create` + `explore(root, max_depth=32, max_states=10000)` + `verify(failing_node)` + `close()` on two-thread lost update, 5 runs via `time.perf_counter`):
   - Runs (ms): `15.337`, `15.548`, `16.978`, `15.948`, `16.188`
@@ -96,6 +98,8 @@ Environment: Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.
   - Visited distinct states: **41**
   - Closed DB size: **32,768 bytes** (32 KiB)
 - **Demo run (`python chronovm.py demo <tmp>/demo.db`)**: exit `0`, automatically discovered failing witness `ad97793592ab68a6a6d9a0e260d33a035ec3fbecaf83e34887c9ee7445ab8e2d` via `[0, 0, 1, 0, 0, 1, 1, 1]` (`visited=41`), verified both failing (`[0, 1, 0, 1, 0, 1, 0, 1]` -> `mem[0]=1`) and successful (`[0, 0, 0, 0, 1, 1, 1, 1]` -> `mem[0]=2`) schedules, DB size 32,768 bytes.
+
+- **Example custom program (`examples/bounded_counter.json`, loop + shared counter, expected `3`)**: `init` -> root `6dca8469bd32d5508e30fd30d49a11aac97e9e479f06e75cbb5628299a166795`; `explore --depth 32 --states 10000` -> `fail` at `957865fad916d3f8957d0cb4d67f3e61579c7029883ed2553cc43d19ad79e131` (`visited=159`); `explore --depth 2 --states 10000` -> `unknown` (`visited=6`).
 
 See [EVIDENCE.md](EVIDENCE.md) for full unedited command outputs.
 

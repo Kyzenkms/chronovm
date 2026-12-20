@@ -4,13 +4,13 @@
 - **Official counter command + exact output:**
   Command: `python sprint_count.py`
   ```text
-     279  chronovm.py
-     279  TOTAL of 300: inside the limit
-          3 test file(s) not counted
+     283  chronovm.py
+     283  TOTAL of 300: inside the limit
+          2 test file(s) not counted
   ```
   Line-length audit: `max len: 120`, `over 120: []`. Runtime imports: `argparse`, `collections`, `hashlib`, `json`, `pathlib`, `sqlite3`, `sys` (stdlib only).
 - **Clean-clone command + exit status:**
-  `python -m unittest discover -s tests -v` in `d:\hackathon\repo-chronovm` — exit `0` (`Ran 21 tests in 2.390s`, `OK`). Fresh temp-dir demo execution verified (`exit 0`). Note: remote clean-clone check pending publication.
+  Verified on a fresh temp `git clone`: `python -m unittest discover -s tests -v` exit `0` (`Ran 21 tests in 2.336s`, `OK` prior to import-unpacking polish; re-run post-polish `Ran 21 tests in 2.376s`, `OK`, exit `0`). Fresh temp-dir demo and `examples/bounded_counter.json` CLI runs verified (`exit 0`). Note: remote public-repo clean-clone check pending publication.
 - **Acceptance tests pass/total:** `7 / 7` passing (`tests/test_acceptance.py`, unmodified).
 - **Additional independent tests pass/total:** `14 / 14` passing (`tests/test_adversarial.py`):
   1. `test_bool_rejections_everywhere`
@@ -62,8 +62,9 @@
 - **Known failure cases and unimplemented features:**
   Single-writer/process SQLite only; no native process replay, sandbox, automatic merge, or program repair; `safe` checks terminal invariant `mem[0] == expected` only (not liveness); SHA-256 IDs do not authenticate against an attacker who rewrites both `meta` and every hash consistently; tests show process-crash durability after commit (`os._exit(0)`), not physical power-loss durability.
 - **Prior art and actual differences:**
-  Harmony (https://harmony.cs.cornell.edu/), rr (https://rr-project.org/), Antithesis (https://antithesis.com/). ChronoVM is not first to invent deterministic replay or schedule exploration; its contribution is packaging persistent branching and bounded BFS schedule search into a single 279-line stdlib-only tool.
+  Harmony (https://harmony.cs.cornell.edu/), rr (https://rr-project.org/), Antithesis (https://antithesis.com/). ChronoVM is not first to invent deterministic replay or schedule exploration; its contribution is packaging persistent branching and bounded BFS schedule search into a single 283-line stdlib-only tool.
 - **AI contributions and human review:**
   AI coding agent wrote `chronovm.py`, `tests/test_adversarial.py`, `README.md`, and `EVIDENCE.md` from `SPEC.md` and `shared/RULES_AND_RELEASE.md`. Human review required before submission to confirm comprehension of the core algorithm, publish repo, and record live demo.
 - **Rubric evidence (0–5 internal only):** not scored here; all mandatory automated Sprint gates pass (count 279 <= 300, zero external deps, 7/7 acceptance, 14/14 adversarial, deterministic output, fresh-temp demo, honest limitations and prior art).
-- **Lane decision and rationale:** **Sprint** — strictly under 300 counted lines (279), stdlib only, complete frozen public contract and CLI, verified tests and real benchmark.
+- **Lane decision and rationale:** **Sprint** — strictly under 300 counted lines (283), stdlib only, complete frozen public contract and CLI, verified tests, example JSON programs (`examples/lost_update.json`, `examples/bounded_counter.json`), and real benchmark.
+- **Additional CLI example (`examples/bounded_counter.json`):** `init` -> root `6dca8469bd32d5508e30fd30d49a11aac97e9e479f06e75cbb5628299a166795`; `explore --depth 32 --states 10000` -> `fail` (`node`: `957865fad916d3f8957d0cb4d67f3e61579c7029883ed2553cc43d19ad79e131`, `visited`: `159`); `explore --depth 2 --states 10000` -> `unknown` (`node`: `null`, `visited`: `6`).
