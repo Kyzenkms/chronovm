@@ -1,26 +1,27 @@
-"""ChronoVM: persistent deterministic schedule debugger for shared-memory interleavings."""
+"""ChronoVM: persistent deterministic schedule debugger with CAS, POR, and conflict tracing."""
 
-import argparse
-import hashlib
-import json
-import sqlite3
-import sys
+import argparse, hashlib, json, sqlite3, sys
 from collections import deque
 from pathlib import Path
 
 MIN_I64, MAX_I64, MASK64 = -(1 << 63), (1 << 63) - 1, (1 << 64) - 1
-I64, MEM_LIM = (MIN_I64, MAX_I64), (0, 15)
+I64, MEM, REG = (MIN_I64, MAX_I64), (0, 15), (0, 3)
+LOCAL_OPS = ("set", "add", "jnz", "halt")
 DEMO_INC = [["load", 0, 0], ["add", 0, 1], ["store", 0, 0], ["halt"]]
 
 
-def _is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _req_int(value, low, high, label):
-    if not _is_int(value) or (low is not None and value < low) or (high is not None and value > high):
-        raise ValueError(f"invalid {label}: {value!r}")
-    return value
+def _req_int(v, lo, hi, label):
+    if not _is_int(v) or (lo is not None and v < lo) or (hi is not None and v > hi):
+        raise ValueError(f"invalid {label}: {v!r}")
+    return v
+
+
+def _init_state(n, mem):
+    return {"pc": [0] * n, "regs": [[0] * 4 for _ in range(n)], "mem": list(mem), "halted": [False] * n}
 
 
 def _canon(obj):
@@ -31,10 +32,6 @@ def _digest(obj):
     return hashlib.sha256(_canon(obj).encode("utf-8")).hexdigest()
 
 
-def _init_state(n, memory):
-    return {"pc": [0] * n, "regs": [[0] * 4 for _ in range(n)], "mem": list(memory), "halted": [False] * n}
-
-
 def _validate_program(program):
     if not isinstance(program, list) or not (1 <= len(program) <= 4):
         raise ValueError("program must contain 1 to 4 threads")
@@ -42,19 +39,16 @@ def _validate_program(program):
     for code in program:
         if not isinstance(code, list) or not (1 <= len(code) <= 64):
             raise ValueError("each thread must contain 1 to 64 instructions")
-        limits = {"set": I64, "add": I64, "load": MEM_LIM, "store": MEM_LIM, "jnz": (0, len(code) - 1)}
+        specs = {"halt": (), "set": (REG, I64), "add": (REG, I64), "load": (REG, MEM),
+                 "store": (REG, MEM), "jnz": (REG, (0, len(code) - 1)), "cas": (REG, REG, MEM)}
         thread = []
         for ins in code:
-            if not isinstance(ins, list) or not ins or not isinstance(ins[0], str):
+            if not isinstance(ins, list) or not ins or not isinstance(ins[0], str) or ins[0] not in specs:
                 raise ValueError(f"invalid instruction: {ins!r}")
-            op = ins[0]
-            if op == "halt" and len(ins) == 1:
-                thread.append(["halt"])
-            elif op in limits and len(ins) == 3:
-                lo, hi = limits[op]
-                thread.append([op, _req_int(ins[1], 0, 3, "reg"), _req_int(ins[2], lo, hi, op)])
-            else:
-                raise ValueError(f"invalid instruction: {ins!r}")
+            op, bounds = ins[0], specs[ins[0]]
+            if len(ins) - 1 != len(bounds):
+                raise ValueError(f"invalid arity for {op}: {ins!r}")
+            thread.append([op] + [_req_int(x, lo, hi, op) for x, (lo, hi) in zip(ins[1:], bounds)])
         if thread[-1] != ["halt"]:
             raise ValueError("each thread must end in halt")
         cleaned.append(thread)
@@ -74,15 +68,18 @@ def _apply_step(program, st, tid):
     code, pc = program[tid], st["pc"][tid]
     if not _is_int(pc) or not (0 <= pc < len(code)):
         raise ValueError(f"pc out of range: {pc!r}")
-    nxt = dict(pc=list(st["pc"]), regs=[list(r) for r in st["regs"]], mem=list(st["mem"]), halted=list(st["halted"]))
-    regs, ins = nxt["regs"][tid], code[pc]
+    nxt = {"pc": st["pc"][:], "regs": [r[:] for r in st["regs"]], "mem": st["mem"][:], "halted": st["halted"][:]}
+    regs, mem, ins = nxt["regs"][tid], nxt["mem"], code[pc]
     op, nxt["pc"][tid] = ins[0], pc + 1
     if op == "set":
         regs[ins[1]] = ins[2]
     elif op == "load":
-        regs[ins[1]] = nxt["mem"][ins[2]]
+        regs[ins[1]] = mem[ins[2]]
     elif op == "store":
-        nxt["mem"][ins[2]] = regs[ins[1]]
+        mem[ins[2]] = regs[ins[1]]
+    elif op == "cas":
+        old = mem[ins[3]]
+        mem[ins[3]], regs[ins[1]] = (regs[ins[2]] if old == regs[ins[1]] else old), old
     elif op == "add":
         regs[ins[1]] = ((regs[ins[1]] + ins[2] + (1 << 63)) & MASK64) - (1 << 63)
     elif op == "jnz" and regs[ins[1]] != 0:
@@ -94,12 +91,12 @@ def _apply_step(program, st, tid):
 
 def _open_conn(path):
     conn = sqlite3.connect(str(path), isolation_level=None)
-    conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        conn.execute("PRAGMA journal_mode = WAL")
-    except sqlite3.OperationalError:
-        pass
-    conn.execute("PRAGMA synchronous = FULL")
+    for pragma in ("foreign_keys = ON", "journal_mode = WAL", "synchronous = FULL"):
+        try:
+            conn.execute(f"PRAGMA {pragma}")
+        except sqlite3.OperationalError:
+            if pragma != "journal_mode = WAL":
+                raise
     return conn
 
 
@@ -107,12 +104,11 @@ def _parse_meta(conn):
     rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
     if set(rows) != {"program", "memory", "expected", "root"}:
         raise ValueError("invalid database metadata")
-    program = _validate_program(json.loads(rows["program"]))
-    memory = _validate_memory(json.loads(rows["memory"]))
-    expected = _req_int(json.loads(rows["expected"]), MIN_I64, MAX_I64, "expected")
-    if (rows["program"], rows["memory"], rows["expected"]) != (_canon(program), _canon(memory), _canon(expected)):
+    prog, mem = _validate_program(json.loads(rows["program"])), _validate_memory(json.loads(rows["memory"]))
+    exp = _req_int(json.loads(rows["expected"]), MIN_I64, MAX_I64, "expected")
+    if (rows["program"], rows["memory"], rows["expected"]) != (_canon(prog), _canon(mem), _canon(exp)):
         raise ValueError("non-canonical database metadata")
-    return program, memory, expected, rows["root"]
+    return prog, mem, exp, rows["root"]
 
 
 def _in_tx(conn, stmts):
@@ -128,7 +124,7 @@ def _in_tx(conn, stmts):
 
 
 class VM:
-    """SQLite-backed deterministic execution tree for small concurrent programs."""
+    """SQLite-backed deterministic execution tree for concurrent programs."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -144,8 +140,7 @@ class VM:
     @classmethod
     def create(cls, path, program, memory, expected):
         prog, mem = _validate_program(program), _validate_memory(memory)
-        exp = _req_int(expected, MIN_I64, MAX_I64, "expected")
-        target = Path(path)
+        exp, target = _req_int(expected, MIN_I64, MAX_I64, "expected"), Path(path)
         if target.exists() and (target.is_dir() or target.stat().st_size > 0):
             raise ValueError(f"refusing to overwrite existing path: {target}")
         init = _init_state(len(prog), mem)
@@ -153,12 +148,10 @@ class VM:
         meta = [("program", _canon(prog)), ("memory", _canon(mem)), ("expected", _canon(exp)), ("root", root)]
         conn = _open_conn(target)
         try:
-            _in_tx(conn, [
-                ("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)", ()),
+            _in_tx(conn, [("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)", ()),
                 ("CREATE TABLE nodes(id TEXT PRIMARY KEY,parent REFERENCES nodes(id),tid INT,state TEXT NOT NULL)", ()),
                 ("INSERT INTO meta VALUES(?,?)", meta),
-                ("INSERT INTO nodes VALUES(?,NULL,NULL,?)", (root, _canon(init))),
-            ])
+                ("INSERT INTO nodes VALUES(?,NULL,NULL,?)", (root, _canon(init)))])
         finally:
             conn.close()
         return cls(target)
@@ -176,7 +169,7 @@ class VM:
             raise ValueError(f"unknown node: {node!r}")
         return row
 
-    def _save_nodes(self, rows):
+    def _save(self, rows):
         if rows:
             _in_tx(self._conn, [("INSERT OR IGNORE INTO nodes VALUES (?, ?, ?, ?)", rows)])
 
@@ -192,44 +185,71 @@ class VM:
     def step(self, node, tid):
         nxt = _apply_step(self._program, self.state(node), tid)
         cid = _digest([node, tid, nxt])
-        self._save_nodes([(cid, node, tid, _canon(nxt))])
+        self._save([(cid, node, tid, _canon(nxt))])
         return cid
 
-    def verify(self, node):
+    def _lineage(self, node):
+        """Verify metadata, parent chain, hashes, and replay every step from root."""
         if not isinstance(node, str) or self._closed:
-            return False
+            raise ValueError(f"invalid node or closed VM: {node!r}")
+        prog, mem, exp, meta_root = _parse_meta(self._conn)
+        init = _init_state(len(prog), mem)
+        root = _digest([prog, exp, init])
+        if meta_root != root or meta_root != self.root:
+            raise ValueError("root metadata mismatch")
+        chain, seen, cur = [], set(), node
+        while cur is not None:
+            if cur in seen:
+                raise ValueError("parent cycle detected")
+            seen.add(cur)
+            row = self._row("parent, tid, state", cur)
+            chain.append((cur, *row))
+            cur = row[0]
+        chain.reverse()
+        if chain[0] != (root, None, None, _canon(init)):
+            raise ValueError("corrupt root node")
+        state, prev, entries = init, root, []
+        for cid, par, tid, raw in chain[1:]:
+            if par != prev or not _is_int(tid):
+                raise ValueError("corrupt node link")
+            nxt = _apply_step(prog, state, tid)
+            if raw != _canon(nxt) or cid != _digest([par, tid, nxt]):
+                raise ValueError("node hash or state mismatch")
+            entries.append((cid, tid, state, nxt, prog[tid][state["pc"][tid]]))
+            state, prev = nxt, cid
+        return entries, exp, state
+
+    def verify(self, node):
+        """Return True iff full lineage from reconstructed root replays cleanly."""
         try:
-            prog, mem, exp, meta_root = _parse_meta(self._conn)
-            init = _init_state(len(prog), mem)
-            root = _digest([prog, exp, init])
-            if meta_root != root or meta_root != self.root:
-                return False
-            chain, seen, cur = [], set(), node
-            while cur is not None:
-                if not isinstance(cur, str) or cur in seen:
-                    return False
-                seen.add(cur)
-                row = self._conn.execute("SELECT parent, tid, state FROM nodes WHERE id = ?", (cur,)).fetchone()
-                if row is None:
-                    return False
-                chain.append((cur, *row))
-                cur = row[0]
-            chain.reverse()
-            if chain[0] != (root, None, None, _canon(init)):
-                return False
-            state, prev = init, root
-            for cid, par, tid, raw in chain[1:]:
-                if par != prev or not _is_int(tid):
-                    return False
-                nxt = _apply_step(prog, state, tid)
-                if raw != _canon(nxt) or cid != _digest([par, tid, nxt]):
-                    return False
-                state, prev = nxt, cid
+            self._lineage(node)
             return True
         except (ValueError, sqlite3.Error, json.JSONDecodeError, TypeError):
             return False
 
-    def explore(self, node, max_depth=32, max_states=10000):
+    def trace(self, node):
+        """Return verified step-by-step trace with deltas and cross-thread memory conflicts."""
+        entries, exp, final = self._lineage(node)
+        last_acc, steps = {}, []
+        for idx, (cid, tid, prev, nxt, ins) in enumerate(entries):
+            op, conflict = ins[0], None
+            delta = {f"r{r}": [prev["regs"][tid][r], nxt["regs"][tid][r]]
+                     for r in range(4) if prev["regs"][tid][r] != nxt["regs"][tid][r]}
+            if op in ("load", "store", "cas"):
+                addr, is_w = (ins[3] if op == "cas" else ins[2]), op != "load"
+                if prev["mem"][addr] != nxt["mem"][addr] or is_w:
+                    delta[f"mem[{addr}]"] = [prev["mem"][addr], nxt["mem"][addr]]
+                if (pa := last_acc.get(addr)) and pa[0] != tid and (is_w or pa[1]):
+                    conflict = {"addr": addr, "with_tid": pa[0],
+                                "kind": "WW" if is_w and pa[1] else ("WR" if is_w else "RW")}
+                last_acc[addr] = (tid, is_w)
+            steps.append({"step": idx, "tid": tid, "pc": prev["pc"][tid], "ins": ins,
+                          "node": cid, "delta": delta, "conflict": conflict})
+        return {"node": node, "terminal": all(final["halted"]), "mem0": final["mem"][0], "expected": exp,
+                "conflicts": sum(1 for s in steps if s["conflict"]), "steps": steps}
+
+    def explore(self, node, max_depth=32, max_states=10000, *, por=False):
+        """Deterministic BFS; optional sound local-step ample-set POR with cycle proviso."""
         _req_int(max_depth, 0, None, "max_depth")
         _req_int(max_states, 1, None, "max_states")
         start = self.state(node)
@@ -238,14 +258,15 @@ class VM:
             cur_id, cur, depth = queue.popleft()
             if all(cur["halted"]):
                 if cur["mem"][0] != self._expected:
-                    self._save_nodes(pending)
+                    self._save(pending)
                     return {"status": "fail", "node": cur_id, "visited": len(seen)}
                 continue
-            for tid in range(len(self._program)):
-                if cur["halted"][tid]:
-                    continue
-                nxt = _apply_step(self._program, cur, tid)
-                key = _canon(nxt)
+            enabled = [t for t in range(len(self._program)) if not cur["halted"][t]]
+            # Commutative local ops can fire alone iff the successor avoids closing a cycle.
+            local = next((t for t in enabled if self._program[t][cur["pc"][t]][0] in LOCAL_OPS), None) if por else None
+            picked = [(local, ls, lk)] if (local is not None and (lk := _canon(
+                ls := _apply_step(self._program, cur, local))) not in seen) else []
+            for tid, nxt, key in picked or [(t, s := _apply_step(self._program, cur, t), _canon(s)) for t in enabled]:
                 if key in seen:
                     continue
                 if depth >= max_depth or len(seen) >= max_states:
@@ -255,69 +276,72 @@ class VM:
                 cid = _digest([cur_id, tid, nxt])
                 pending.append((cid, cur_id, tid, key))
                 queue.append((cid, nxt, depth + 1))
-        self._save_nodes(pending)
+        self._save(pending)
         return {"status": "unknown" if truncated else "safe", "node": None, "visited": len(seen)}
+
+
+def _format_trace(info):
+    rows = [f"{s['step']:>2}  T{s['tid']}@{s['pc']:<2}  {' '.join(map(str, s['ins'])):<14}  "
+            + ", ".join(f"{k}:{v[0]}->{v[1]}" for k, v in s["delta"].items())
+            + (f"  <-- {c['kind']} conflict mem[{c['addr']}] w/ T{c['with_tid']}" if (c := s["conflict"]) else "")
+            for s in info["steps"]]
+    verdict = ("PASS" if info["mem0"] == info["expected"] else "FAIL") if info["terminal"] else "INCOMPLETE"
+    return "\n".join(rows + [f"RESULT: mem[0]={info['mem0']} (exp {info['expected']}) -> {verdict}"
+                             f" [{info['conflicts']} conflicts]"])
 
 
 def _run_demo(path):
     vm = VM.create(path, [DEMO_INC, DEMO_INC], [0] * 16, 2)
     try:
-        good_p, bad_p = [0, 0, 0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1, 0, 1]
-        good = bad = vm.root
+        good_p, bad_p, good, bad = [0, 0, 0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1, 0, 1], vm.root, vm.root
         for g, b in zip(good_p, bad_p):
             good, bad = vm.step(good, g), vm.step(bad, b)
-        found, tids = vm.explore(vm.root), []
-        cur = found["node"]
-        while cur is not None and (par := vm._row("parent, tid", cur))[0] is not None:
-            tids.append(par[1])
-            cur = par[0]
-        paths = {"failing": bad_p, "successful": good_p, "explored_fail": tids[::-1] if found["node"] else None}
+        found, por_found = vm.explore(vm.root), vm.explore(vm.root, por=True)
         return {"root": vm.root, "failing_node": bad, "successful_node": good,
                 "verified": {"failing": vm.verify(bad), "successful": vm.verify(good)},
-                "paths": paths, "explore": found}
+                "paths": {"failing": bad_p, "successful": good_p,
+                          "explored_fail": [s["tid"] for s in vm.trace(found["node"])["steps"]]},
+                "explore": found, "explore_por": por_found, "conflicts": vm.trace(bad)["conflicts"]}
     finally:
         vm.close()
 
 
 def main(argv=None):
     try:
-        parser = argparse.ArgumentParser(prog="chronovm", description="Persistent schedule debugger")
-        sub = parser.add_subparsers(dest="cmd", required=True)
-        for name in ("demo", "init", "inspect", "verify", "explore", "step", "parent"):
-            p = sub.add_parser(name)
-            p.add_argument("path")
-            if name != "demo":
-                p.add_argument("program" if name == "init" else "node")
-            if name == "step":
-                p.add_argument("tid", type=int)
-            if name == "explore":
-                p.add_argument("--depth", type=int, default=32)
-                p.add_argument("--states", type=int, default=10000)
-        args = parser.parse_args(argv)
-        if args.cmd == "demo":
-            print(json.dumps(_run_demo(args.path), indent=2))
+        p = argparse.ArgumentParser(prog="chronovm", description="Persistent schedule debugger")
+        sub, spec_cli = p.add_subparsers(dest="cmd", required=True), {
+            "demo": (), "init": ("program",), "inspect": ("node",), "verify": ("node",), "parent": ("node",),
+            "trace": ("node", "--json"), "explore": ("node", "--depth", "--states", "--por"), "step": ("node", "tid")}
+        for name, flags in spec_cli.items():
+            sp = sub.add_parser(name)
+            sp.add_argument("path")
+            for f in flags:
+                kw = ({"type": int} if f == "tid" else {"action": "store_true"} if f in ("--json", "--por")
+                      else {"type": int, "default": 32 if f == "--depth" else 10000} if f.startswith("--") else {})
+                sp.add_argument(f, **kw)
+        a = p.parse_args(argv)
+        if a.cmd == "demo":
+            print(json.dumps(_run_demo(a.path), indent=2))
             return 0
-        if args.cmd == "init":
-            spec = json.loads(Path(args.program).read_text(encoding="utf-8"))
+        if a.cmd == "init":
+            spec = json.loads(Path(a.program).read_text(encoding="utf-8"))
             if not isinstance(spec, dict) or set(spec) != {"program", "memory", "expected"}:
                 raise ValueError("program JSON must contain program, memory, expected")
-            vm = VM.create(args.path, spec["program"], spec["memory"], spec["expected"])
+            vm = VM.create(a.path, spec["program"], spec["memory"], spec["expected"])
         else:
-            vm = VM(args.path)
+            vm = VM(a.path)
         try:
             dispatch = {
-                "init": lambda: {"root": vm.root},
-                "inspect": lambda: vm.state(args.node),
-                "verify": lambda: {"node": args.node, "valid": vm.verify(args.node)},
-                "explore": lambda: vm.explore(args.node, args.depth, args.states),
-                "step": lambda: {"node": vm.step(args.node, args.tid)},
-                "parent": lambda: {"node": args.node, "parent": vm.parent(args.node)},
-            }
-            out = dispatch[args.cmd]()
+                "init": lambda: {"root": vm.root}, "inspect": lambda: vm.state(a.node),
+                "verify": lambda: {"node": a.node, "valid": vm.verify(a.node)},
+                "trace": lambda: vm.trace(a.node), "step": lambda: {"node": vm.step(a.node, a.tid)},
+                "explore": lambda: vm.explore(a.node, a.depth, a.states, por=a.por),
+                "parent": lambda: {"node": a.node, "parent": vm.parent(a.node)}}
+            out = dispatch[a.cmd]()
         finally:
             vm.close()
-        print(json.dumps(out, indent=2))
-        return 1 if args.cmd == "verify" and not out["valid"] else 0
+        print(_format_trace(out) if a.cmd == "trace" and not a.json else json.dumps(out, indent=2))
+        return 1 if a.cmd == "verify" and not out["valid"] else 0
     except (ValueError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
