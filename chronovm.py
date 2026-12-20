@@ -13,8 +13,12 @@ I64, MEM, REG = (MIN_I64, MAX_I64), (0, 15), (0, 3)
 DEMO_INC = [["load", 0, 0], ["add", 0, 1], ["store", 0, 0], ["halt"]]
 OPS = {"halt": (), "set": (REG, I64), "add": (REG, I64), "load": (REG, MEM), "store": (REG, MEM),
        "cas": (REG, REG, MEM)}
-_canon = lambda o: json.dumps(o, sort_keys=True, separators=(",", ":"))
-_digest = lambda o: hashlib.sha256(_canon(o).encode("utf-8")).hexdigest()
+def _canon(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(obj):
+    return hashlib.sha256(_canon(obj).encode("utf-8")).hexdigest()
 
 
 def _req_int(v, lo, hi, lbl):
@@ -232,7 +236,8 @@ class VM:
             steps.append({"step": idx, "tid": tid, "pc": prev["pc"][tid], "ins": ins,
                           "node": cid, "delta": d, "conflict": cf})
         return {"node": node, "terminal": all(final["halted"]), "mem0": final["mem"][0], "expected": exp,
-                "conflicts": sum(1 for s in steps if s["conflict"]), "steps": steps}
+                "conflicts": sum(1 for s in steps if s["conflict"]), "schedule": [s["tid"] for s in steps],
+                "steps": steps}
 
     def explore(self, node, max_depth=32, max_states=10000, *, por=False, sym=False):
         _req_int(max_depth, 0, None, "max_depth")
@@ -277,7 +282,7 @@ def _fmt_trace(info):
             for s in info["steps"]]
     verdict = ("PASS" if info["mem0"] == info["expected"] else "FAIL") if info["terminal"] else "INCOMPLETE"
     return "\n".join(rows + [f"RESULT: mem[0]={info['mem0']} (exp {info['expected']}) -> {verdict}"
-                             f" [{info['conflicts']} conflicts]"])
+                             f" [{info['conflicts']} conflicts] schedule={info['schedule']}"])
 
 
 def _run_demo(path):
@@ -290,7 +295,7 @@ def _run_demo(path):
         return {"root": vm.root, "failing_node": bad, "successful_node": good,
                 "verified": {"failing": vm.verify(bad), "successful": vm.verify(good)},
                 "paths": {"failing": [0, 1, 0, 1, 0, 1, 0, 1], "successful": [0, 0, 0, 0, 1, 1, 1, 1],
-                          "explored_fail": [s["tid"] for s in vm.trace(found["node"])["steps"]]},
+                          "explored_fail": vm.trace(found["node"])["schedule"]},
                 "explore": found, "explore_por": vm.explore(vm.root, por=True),
                 "explore_por_sym": vm.explore(vm.root, por=True, sym=True), "conflicts": vm.trace(bad)["conflicts"]}
     finally:
