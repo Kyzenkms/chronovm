@@ -30,7 +30,7 @@ python chronovm.py explore leader.db <LEADER_ROOT> --depth 64 --states 10000 --p
 # 5. Show tamper detection (5s) + test suite summary (10s)
 python chronovm.py verify pbroken.db <FAILING_NODE>
 python -m unittest discover -s tests -q
-# Expected: 42 tests OK (incl. 40k differential runs, 12/12 mutants killed, v6 integrity tests)
+# Expected: 42 tests OK (incl. 40k differential runs, 12/12 mutants killed, integrity tests)
 ```
 
 ## Talking Points While Recording

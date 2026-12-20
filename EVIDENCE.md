@@ -1,4 +1,4 @@
-# Candidate evidence — ChronoVM v4 (Sprint)
+# Evidence — ChronoVM (Initial Release)
 
 - **Baseline tags → final:** `sprint-v1` (`8a9da22`, 283 lines, 21 tests) → `baseline-v2` (`245d93a`, 298 lines, 28 tests) → v3 (`27b8bba`, 296 lines, 32 tests) → **ChronoVM v4** (`299 / 300` lines, 0 `E731` lambdas, 0 semicolons, 0 lines > 120 chars, 34 tests incl. 10k diff + 10/10 mutants killed).
 - **Environment:** Python 3.13.3 (AMD64), SQLite 3.49.1, Windows 11 (`Windows-11-10.0.26300-SP0`), `Intel64 Family 6 Model 151 Stepping 2`.
@@ -20,7 +20,7 @@
   - `bounded_counter.json`: Full `159` / `22.99 ms` / `73,728 B` → **POR+Sym `97` (-38.99%) / `22.61 ms` / `57,344 B`** (`fail`)
 - **Lane:** **Sprint** (`299 / 300`, stdlib only).
 
-## v6 Integrity Hardening & Updated Benchmarks
+## Integrity Hardening & Updated Benchmarks
 
 - **Defects resolved (`297 / 300` counted lines, `0` > 120 chars, `0` semicolons, `0` multi-imports):**
   1. `VM.state(node)` now reconstructs state via `self._lineage(node)[2]` instead of raw `json.loads()`, eliminating false `SAFE` verdicts on corrupted roots, ancestors, metadata, or states.
@@ -28,8 +28,8 @@
   3. `VM._parse_meta()` verifies all metadata values are strings (rejecting SQLite BLOB tampering with `ValueError` instead of `TypeError`).
   4. `VM._persist(pend)` verifies every persisted `(parent, tid, state)` row after `INSERT OR IGNORE` so pre-existing poisoned child rows are caught on `step()` and all 4 `(por, sym)` modes of `explore()` (including `SAFE`/`UNKNOWN` returns).
   5. `VM.step()` verifies `self._lineage(cid)` before returning `cid`; `VM.explore()` verifies `self._lineage(cid)` before returning any `fail` witness and `self._lineage(node)` before returning `safe`.
-- **Verification:** `42 / 42` tests passing (34 preserved + 8 new in `tests/test_v6_integrity.py`, **12 / 12 mutants killed** incl. 2 v6 integrity mutants, **40,000 differential runs** with `0` false verdicts).
-- **v6 5-run median benchmarks** (Python 3.13.3, Windows 11, closed DB bytes in KiB = bytes/1024, `max_depth=64`, `max_states=10000`):
+- **Verification:** `42 / 42` tests passing (34 preserved + 8 new in `tests/test_v6_integrity.py`, **12 / 12 mutants killed** incl. 2 integrity mutants, **40,000 differential runs** with `0` false verdicts).
+- **5-run median benchmarks** (Python 3.13.3, Windows 11, closed DB bytes in KiB = bytes/1024, `max_depth=64`, `max_states=10000`):
   - `cas_leader_4t.json` (`safe`): `5,265 -> 56` (`-98.94%`), `299.77 -> 16.96 ms` (`17.7x`), `1,964.0 -> 36.0 KiB` (`54.6x`)
   - `lost_update_4t.json` (`fail`): `9,681 -> 153` (`-98.42%`), `515.92 -> 23.50 ms` (`22.0x`), `3,580.0 -> 76.0 KiB` (`47.1x`)
   - `mutex_3t.json` (`safe`): `1,659 -> 90` (`-94.58%`), `83.73 -> 19.01 ms` (`4.4x`), `592.0 -> 52.0 KiB` (`11.4x`)

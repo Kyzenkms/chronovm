@@ -68,7 +68,7 @@ python chronovm.py explore leader.db <ROOT> --depth 64 --states 10000 --por --sy
   <img src="docs/benchmarks.svg" alt="ChronoVM Full BFS vs POR+Symmetry benchmark chart" width="820" />
 </div>
 
-<sub>v6 measurements with full lineage & persisted-row verification enabled · Python 3.13.3 (AMD64) · SQLite 3.49.1 · Windows 11 · `max_depth=64`, `max_states=10000` · 5-run median · closed DB total bytes in KiB (bytes / 1024).</sub>
+<sub>Measured with full lineage & persisted-row verification enabled · Python 3.13.3 (AMD64) · SQLite 3.49.1 · Windows 11 · `max_depth=64`, `max_states=10000` · 5-run median · closed DB total bytes in KiB (bytes / 1024).</sub>
 
 | Protocol | Verdict | Full BFS | POR + Sym | Reduction | Time | DB Size |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: |

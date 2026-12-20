@@ -54,7 +54,7 @@
   <circle cx="22" cy="20" r="6" fill="#ff5f56" />
   <circle cx="42" cy="20" r="6" fill="#ffbd2e" />
   <circle cx="62" cy="20" r="6" fill="#27c93f" />
-  <text x="440" y="24" text-anchor="middle" class="title">chronovm v6 — Code Olympics Winter 2026 · Sprint (297/300 lines · stdlib only)</text>
+  <text x="440" y="24" text-anchor="middle" class="title">chronovm — Code Olympics Winter 2026 · Sprint (297/300 lines · stdlib only)</text>
   <rect x="772" y="10" width="90" height="20" rx="10" fill="#1f2937" stroke="#3fb950" stroke-width="1" />
   <text x="817" y="24" text-anchor="middle" class="title" fill="#3fb950">VERIFIED</text>
 
