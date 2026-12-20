@@ -96,9 +96,9 @@ class V2InnovationTests(unittest.TestCase):
             self.assertEqual(info["expected"], 2)
             self.assertEqual(len(info["steps"]), 8)
             kinds = [s["conflict"]["kind"] for s in info["steps"] if s["conflict"]]
-            self.assertIn("WR", kinds)
-            self.assertIn("WW", kinds)
-            self.assertGreaterEqual(info["conflicts"], 2)
+            # T0 load, T1 load, T0 store (RW), T1 store (WW)
+            self.assertEqual(kinds, ["RW", "WW"])
+            self.assertEqual(info["conflicts"], 2)
         finally:
             vm.close()
 
