@@ -9,7 +9,7 @@
 [![Tests](https://img.shields.io/badge/tests-42%20passing-2ea043?style=flat-square)](tests/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none%20%28stdlib%29-0969da?style=flat-square)](chronovm.py)
 
-[Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [Verification](#verification) · [Limitations](#limitations) · [Demo Script](DEMO_SCRIPT.md)
+[How to Run](#how-to-run) · [Build](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) · [Key Decisions](#key-decisions) · [Benchmarks](#benchmarks) · [Verification](#verification) · [AI Use](#ai-use)
 
 <br />
 
@@ -21,19 +21,25 @@
 
 ChronoVM executes 1–4 thread shared-memory programs into an immutable, **SHA-256 content-addressed SQLite DAG** (`WAL` · `FULL` · `FK`). You can **reproduce** any interleaving, **rewind and fork** alternate schedules, **verify** root-to-node integrity on every read/write/explore, **trace** `WW` / `WR` / `RW` conflicts with replayable schedules, and cut state-space explosion by **up to 98.94% (54.6× smaller DB)** with static **CFG-POR + thread-symmetry reduction**.
 
-Built for **Code Olympics Winter Championship 2026 — Sprint** (`297 / 300` counted lines · `0` lines > 120 chars · `0` semicolons · `0` multi-imports · Python 3.11+ stdlib only).
+## Discipline
+
+**Code Olympics Winter Championship 2026 — Sprint** (`297 / 300` counted lines · `0` lines > 120 chars · `0` semicolons · `0` multi-imports · Python 3.11+ standard library only).
 
 ---
 
-## Quickstart
+## How to Run
 
-From a clean checkout with Python 3.11+:
+From a fresh clone with Python 3.11+:
 
 ```sh
+git clone https://github.com/Kyzenkms/chronovm.git
+cd chronovm
 python chronovm.py demo demo.db
 python sprint_count.py
 python -m unittest discover -s tests -v
 ```
+
+**Standalone build:** Download [`chronovm.pyz`](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) (18 KB, SHA-256 `e1bab546084f905746b6f5ecd71b72b811559b9c34428347815101f5323905d6`) and run `python chronovm.pyz demo demo.db`.
 
 `demo` creates a 2-thread lost-update program, walks both passing and failing branches, verifies both SHA-256 lineages from root, compares Full BFS against `--por` and `--por --sym`, and prints conflict counts in one JSON object.
 
@@ -58,7 +64,7 @@ python chronovm.py explore leader.db <ROOT> --depth 64 --states 10000 --por --sy
 
 </details>
 
-**Video walkthrough:** *(recording pending — script in [DEMO_SCRIPT.md](DEMO_SCRIPT.md))*
+Optional walkthrough script for live recording: [DEMO_SCRIPT.md](DEMO_SCRIPT.md).
 
 ---
 
@@ -84,7 +90,7 @@ python chronovm.py explore leader.db <ROOT> --depth 64 --states 10000 --por --sy
 
 ---
 
-## Architecture
+## Key Decisions
 
 ```mermaid
 flowchart LR
@@ -94,7 +100,6 @@ flowchart LR
     D --> E["Lineage Verifier<br/>replay from root · trace WW/WR/RW"]
 ```
 
-**Core decisions**
 - **Never trust stored state:** Every node ID is `sha256(canon([parent_id, tid, next_state]))`. `state()`, `verify()`, `trace()`, `step()`, and `explore()` reconstruct and replay from step 0 via `_lineage()` — corrupted roots, ancestors, metadata, BLOBs, or poisoned child rows raise `ValueError` instead of returning `safe` or an invalid witness.
 - **Persistent verification:** `_persist()` verifies every `(parent, tid, state)` row after `INSERT OR IGNORE`, closing silent corruption across all 4 `(por, sym)` modes.
 - **Sound reduction in minimal code:** Static backward CFG reachability (`_cfg_rw`) gives a conservative ample-set independence check with a BFS cycle proviso; `--sym` canonicalizes thread local states within identical bytecode groups.
@@ -141,7 +146,7 @@ Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.
 
 ---
 
-## AI Disclosure
+## AI Use
 
 ChronoVM (`chronovm.py`), example JSON protocols, test suites (`tests/`), SVG visuals (`docs/`), CI workflow (`.github/workflows/ci.yml`), and documentation were developed with AI coding assistance during the Code Olympics Winter 2026 competition window. Every line, benchmark, mutant score, differential run, and CI check was executed and verified directly.
 
