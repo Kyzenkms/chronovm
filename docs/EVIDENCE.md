@@ -16,27 +16,27 @@ Counts are visited model states. A dash means this comparison was not recorded. 
 
 ## Download integrity
 
-The [build](https://raw.githubusercontent.com/Kyzenkms/chronovm/4473ca09038c5f9c71807c36f07d5bb288026f52/dist/chronovm.pyz) is a Python zipapp containing exactly one file, `__main__.py`, identical to `chronovm.py` at f3d867c. The historical v1.0.0 asset predates the current commands.
+The [build](../dist/chronovm.pyz) is a Python zipapp containing exactly one file, `__main__.py`, identical to `chronovm.py` at f3d867c. CI checks that the packaged source matches the repository on every push to main. Run the following checks from the repository root.
 
 SHA-256 of the zipapp is `2c32f58e4d3d7769f6c6606e1a2a89ba85adf646f19803d8875d81529bb357b4`.
 
 ```sh
-python -m zipfile -l chronovm.pyz
-python -c "import hashlib, pathlib; print(hashlib.sha256(pathlib.Path('chronovm.pyz').read_bytes()).hexdigest())"
+python -m zipfile -l dist/chronovm.pyz
+python -c "import hashlib, pathlib; print(hashlib.sha256(pathlib.Path('dist/chronovm.pyz').read_bytes()).hexdigest())"
 ```
 
 ## Test coverage
 
 | Suite | Tests | Scope |
 | :--- | :---: | :--- |
-| [`test_stress.py`](tests/test_stress.py) | 8 | Real scripts, extra yields, arguments, exceptions, CLI exits, timeout, zipapp and external programs |
-| [`test_check.py`](tests/test_check.py) | 6 | CI exits, replay, file protection and transaction rollback |
-| [`test_acceptance.py`](tests/test_acceptance.py) | 7 | Unmodified original contract suite |
-| [`test_adversarial.py`](tests/test_adversarial.py) | 14 | Bool rejection, 64-bit wrap, tampering/cycles, `os._exit(0)` crash durability, CLI exits |
-| [`test_v2_innovations.py`](tests/test_v2_innovations.py) | 7 | `cas` semantics, spinlock proof, multi-thread POR, cycle proviso, conflict traces |
-| [`test_differential.py`](tests/test_differential.py) | 4 | **40,000 in-memory comparisons** (10,000 random 1–4T programs × 4 modes) vs exhaustive BFS + 200 DB checks |
-| [`test_mutations.py`](tests/test_mutations.py) | 2 | Classic protocols + **10 / 10** targeted code mutants killed |
-| [`test_v6_integrity.py`](tests/test_v6_integrity.py) | 8 | Corrupted root/ancestor/child/witness/BLOB/closed-DB regressions + **2 / 2** integrity mutants killed |
+| [`test_stress.py`](../tests/test_stress.py) | 8 | Real scripts, extra yields, arguments, exceptions, CLI exits, timeout, zipapp and external programs |
+| [`test_check.py`](../tests/test_check.py) | 6 | CI exits, replay, file protection and transaction rollback |
+| [`test_acceptance.py`](../tests/test_acceptance.py) | 7 | Unmodified original contract suite |
+| [`test_adversarial.py`](../tests/test_adversarial.py) | 14 | Bool rejection, 64-bit wrap, tampering/cycles, `os._exit(0)` crash durability, CLI exits |
+| [`test_v2_innovations.py`](../tests/test_v2_innovations.py) | 7 | `cas` semantics, spinlock proof, multi-thread POR, cycle proviso, conflict traces |
+| [`test_differential.py`](../tests/test_differential.py) | 4 | **40,000 in-memory comparisons** (10,000 random 1–4T programs × 4 modes) vs exhaustive BFS + 200 DB checks |
+| [`test_mutations.py`](../tests/test_mutations.py) | 2 | Classic protocols + **10 / 10** targeted code mutants killed |
+| [`test_v6_integrity.py`](../tests/test_v6_integrity.py) | 8 | Corrupted root/ancestor/child/witness/BLOB/closed-DB regressions + **2 / 2** integrity mutants killed |
 
 ---
 
@@ -45,7 +45,7 @@ python -c "import hashlib, pathlib; print(hashlib.sha256(pathlib.Path('chronovm.
 The next table records v6 measurements. Timing and storage reflect that machine and revision.
 
 <div align="center">
-  <img src="docs/benchmarks.svg" alt="ChronoVM Full BFS vs POR+Symmetry benchmark chart" width="820" />
+  <img src="benchmarks.svg" alt="ChronoVM Full BFS vs POR+Symmetry benchmark chart" width="820" />
 </div>
 
 <sub>Measured with full lineage & persisted-row verification enabled · Python 3.13.3 (AMD64) · SQLite 3.49.1 · Windows 11 · `max_depth=64`, `max_states=10000` · 5-run median · closed DB total bytes in KiB (bytes / 1024).</sub>

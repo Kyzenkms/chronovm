@@ -1,6 +1,6 @@
 # ChronoVM user guide
 
-[Quickstart](README.md) · [Trace walkthrough](DEMO_SCRIPT.md) · [Test results](EVIDENCE.md)
+[Quickstart](../README.md) · [Trace walkthrough](DEMO_SCRIPT.md) · [Test results](EVIDENCE.md)
 
 ## Stress a real program
 
@@ -60,7 +60,7 @@ Only exit 0 should pass a CI job. The JSON report includes the root, status, vis
 
 ### Write your own model
 
-Copy [the fixed example](examples/ticket_fixed.json). Set `memory` to 16 signed 64-bit integers and `expected` to the required final value of slot 0. Each entry in `program` is one thread. Local registers 0–3 start at zero. Each instruction is atomic. End each thread with `["halt"]`.
+Copy [the fixed example](../examples/ticket_fixed.json). Set `memory` to 16 signed 64-bit integers and `expected` to the required final value of slot 0. Each entry in `program` is one thread. Local registers 0–3 start at zero. Each instruction is atomic. End each thread with `["halt"]`.
 
 | Instruction | Effect |
 |---|---|

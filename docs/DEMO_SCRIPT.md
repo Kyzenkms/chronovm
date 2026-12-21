@@ -39,10 +39,10 @@ python chronovm.py check examples/cas_leader_4t.json --depth 64 --por --sym
 
 Both searches return `safe` for the modeled final value. The visited counts are 5,265 and 56 respectively.
 
-[Run a real Python race](SPEC.md#try-a-lost-update) · [Back to the quickstart](README.md)
+[Run a real Python race](SPEC.md#try-a-lost-update) · [Back to the quickstart](../README.md)
 
 ## More model examples
 
 This animation shows selected output for the Peterson and leader-election examples. IDs are shortened for display.
 
-![Peterson failure trace, replay verification and leader-election search](docs/demo.svg)
+![Peterson failure trace, replay verification and leader-election search](demo.svg)

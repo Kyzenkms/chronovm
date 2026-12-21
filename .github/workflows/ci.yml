@@ -48,17 +48,17 @@ jobs:
       - name: "Full test suite (56 tests, 40k differential, 12 mutants, integrity)"
         run: python -m unittest discover -s tests -v
 
-      - name: Standalone zipapp build & live protocol smoke test
+      - name: Verify published zipapp and run protocol smoke tests
         shell: python
         run: |
-          import json, pathlib, shutil, subprocess, sys, tempfile, zipapp
+          import json, pathlib, subprocess, sys, tempfile, zipfile
           with tempfile.TemporaryDirectory() as tmp:
               t = pathlib.Path(tmp)
-              stage = t / "pkg"
-              stage.mkdir()
-              shutil.copy2("chronovm.py", stage / "__main__.py")
-              pyz = t / "chronovm.pyz"
-              zipapp.create_archive(stage, pyz)
+              pyz = pathlib.Path("dist/chronovm.pyz")
+              with zipfile.ZipFile(pyz) as archive:
+                  assert archive.namelist() == ["__main__.py"]
+                  source = pathlib.Path("chronovm.py").read_text(encoding="utf-8")
+                  assert archive.read("__main__.py").decode("utf-8") == source, "Rebuild dist/chronovm.pyz"
               # 1. demo
               r = subprocess.run([sys.executable, str(pyz), "demo", str(t / "d.db")], capture_output=True, text=True, check=True)
               d = json.loads(r.stdout)

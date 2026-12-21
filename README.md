@@ -2,7 +2,7 @@
 
 **Two workers see one ticket left. Can both sell it?** ChronoVM finds the order of operations that drives inventory to −1. Replay the failure, then check the atomic fix.
 
-[**Download the Python build**](https://raw.githubusercontent.com/Kyzenkms/chronovm/4473ca09038c5f9c71807c36f07d5bb288026f52/dist/chronovm.pyz) · [Replay walkthrough](DEMO_SCRIPT.md) · [Test results](EVIDENCE.md) · [CI runs](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
+[**Download the Python build**](https://raw.githubusercontent.com/Kyzenkms/chronovm/main/dist/chronovm.pyz) · [Replay walkthrough](docs/DEMO_SCRIPT.md) · [Test results](docs/EVIDENCE.md) · [CI runs](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
 
 ## Discipline
 
@@ -26,18 +26,18 @@ python chronovm.py check examples/ticket_fixed.json --por --sym
 
 **Exit 3 is intentional.** Look at `trace.steps` in the first report. Both workers pass the availability check before either writes. The model checks inventory only. Confirming which buyer got the ticket would require another property.
 
-**Run a Python test twice** — `python chronovm.py stress --runs 2 tests/test_acceptance.py`. For a threaded example, try the [lost-update test](SPEC.md#try-a-lost-update). Use trusted scripts only, since each run repeats their side effects.
+**Run a Python test twice** — `python chronovm.py stress --runs 2 tests/test_acceptance.py`. For a threaded example, try the [lost-update test](docs/SPEC.md#try-a-lost-update). Use trusted scripts only, since each run repeats their side effects.
 
-**Build only** — Download `chronovm.pyz` above and run `python chronovm.pyz demo demo.db` in a fresh folder. It creates a database with passing and failing schedules for a built-in counter example. Use a new database name on repeat runs.
+**Try the build** — From the repo root, run `python dist/chronovm.pyz demo demo.db`. If you downloaded the build alone, run `python chronovm.pyz demo demo.db` beside it. The demo saves a passing and a failing schedule. Use a fresh database filename each time.
 
 **Verify the checkout** — Run `python sprint_count.py` and `python -m unittest discover -s tests -q`. Expect 300 counted lines and 56 passing tests.
 
 ## Key decisions
 
-- **Real scripts and models answer different questions.** [Stress mode](SPEC.md#stress-a-real-program) adds scheduling opportunities in Python worker threads. A clean run means no observed failure. The model checker returns `unknown` if limits cut the search short without finding a failure. A `safe` verdict covers the final inventory condition, not termination.
+- **Real scripts and models answer different questions.** [Stress mode](docs/SPEC.md#stress-a-real-program) adds scheduling opportunities in Python worker threads. A clean run means no observed failure. The model checker returns `unknown` if limits cut the search short without finding a failure. A `safe` verdict covers the final inventory condition, not termination.
 - **Keep the failing schedule.** Pass `--db` to save a SQLite execution tree. ChronoVM replays the path from the root and checks the stored states and hashes before showing a trace.
-- **Skip equivalent work.** Partial-order reduction and thread symmetry reduced the four-worker leader-election search from [5,265 states to 56](EVIDENCE.md) with the same verdict.
+- **Skip equivalent work.** Partial-order reduction and thread symmetry reduced the four-worker leader-election search from [5,265 states to 56](docs/EVIDENCE.md) with the same verdict.
 
 ## AI use
 
-We used ChatGPT and Codex to develop and revise the checker, write test cases, investigate failures, package the CLI and prepare documentation. The [test suite](tests/) compares search strategies, injects defects and checks replay. [Verification details](EVIDENCE.md) distinguish model tests from real-script trials.
+We used ChatGPT and Codex to develop and revise the checker, write test cases, investigate failures, package the CLI and prepare documentation. The [test suite](tests/) compares search strategies, injects defects and checks replay. [Verification details](docs/EVIDENCE.md) distinguish model tests from real-script trials.
