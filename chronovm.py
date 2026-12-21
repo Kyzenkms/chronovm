@@ -5,6 +5,9 @@ import hashlib
 import json
 import sqlite3
 import sys
+import tempfile
+from contextlib import closing
+from contextlib import ExitStack
 from collections import deque
 from pathlib import Path
 
@@ -110,14 +113,11 @@ def _parse_meta(conn):
 
 
 def _in_tx(conn, stmts):
-    conn.execute("BEGIN IMMEDIATE")
-    try:
+    # The connection context commits or rolls back the explicit transaction.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
         for sql, params in stmts:
             (conn.executemany if isinstance(params, list) else conn.execute)(sql, params)
-        conn.execute("COMMIT")
-    except Exception:
-        if conn.in_transaction: conn.execute("ROLLBACK")
-        raise
 
 
 class VM:
@@ -297,54 +297,58 @@ def _fmt_trace(info):
 
 
 def _run_demo(path):
-    vm = VM.create(path, [DEMO_INC, DEMO_INC], [0] * 16, 2)
-    try:
+    with closing(VM.create(path, [DEMO_INC, DEMO_INC], [0] * 16, 2)) as vm:
         good, bad = vm.root, vm.root
-        for g, b in zip([0, 0, 0, 0, 1, 1, 1, 1], [0, 1, 0, 1, 0, 1, 0, 1]):
+        serial, race = [0] * 4 + [1] * 4, [0, 1] * 4
+        for g, b in zip(serial, race):
             good, bad = vm.step(good, g), vm.step(bad, b)
         found = vm.explore(vm.root)
         return {"root": vm.root, "failing_node": bad, "successful_node": good,
                 "verified": {"failing": vm.verify(bad), "successful": vm.verify(good)},
-                "paths": {"failing": [0, 1, 0, 1, 0, 1, 0, 1], "successful": [0, 0, 0, 0, 1, 1, 1, 1],
+                "paths": {"failing": race, "successful": serial,
                           "explored_fail": vm.trace(found["node"])["schedule"]},
                 "explore": found, "explore_por": vm.explore(vm.root, por=True),
                 "explore_por_sym": vm.explore(vm.root, por=True, sym=True), "conflicts": vm.trace(bad)["conflicts"]}
-    finally:
-        vm.close()
 
 
 def main(argv=None):
     try:
         p = argparse.ArgumentParser(prog="chronovm")
         sub = p.add_subparsers(dest="cmd", required=True)
+        limits = ("--depth", "--states", "--por", "--sym")
         for name, flags in (("demo", ()), ("init", ("program",)), ("inspect", ("node",)), ("verify", ("node",)),
                             ("parent", ("node",)), ("trace", ("node", "--json")), ("step", ("node", "tid")),
-                            ("explore", ("node", "--depth", "--states", "--por", "--sym"))):
-            sp = sub.add_parser(name)
-            sp.add_argument("path")
+                            ("explore", ("node", *limits)), ("check", (*limits, "--db"))):
+            sp = sub.add_parser(name, help="check a JSON model and emit a CI verdict" if name == "check" else None)
+            sp.add_argument("program" if name == "check" else "path")
             for f in flags:
-                sp.add_argument(f, **({"type": int} if f == "tid" else {"action": "store_true"}
-                                      if f in ("--json", "--por", "--sym") else
-                                      {"type": int, "default": 32 if f == "--depth" else 10000}
-                                      if f.startswith("--") else {}))
+                if f in ("--json", "--por", "--sym"): sp.add_argument(f, action="store_true")
+                elif f in limits: sp.add_argument(f, type=int, default=32 if f == "--depth" else 10000)
+                else: sp.add_argument(f, type=int if f == "tid" else str)
         a = p.parse_args(argv)
+        if a.cmd == "check" and (a.depth < 0 or a.states < 1): p.error("need depth >= 0 and states >= 1")
         if a.cmd == "demo":
             print(json.dumps(_run_demo(a.path), indent=2))
             return 0
-        spec = json.loads(Path(a.program).read_text(encoding="utf-8")) if a.cmd == "init" else None
-        if a.cmd == "init" and (not isinstance(spec, dict) or set(spec) != {"program", "memory", "expected"}):
-            raise ValueError("program JSON requires program, memory, expected")
-        vm = VM.create(a.path, spec["program"], spec["memory"], spec["expected"]) if spec else VM(a.path)
-        try:
-            out = {"init": lambda: {"root": vm.root}, "inspect": lambda: vm.state(a.node),
-                   "verify": lambda: {"node": a.node, "valid": vm.verify(a.node)}, "trace": lambda: vm.trace(a.node),
-                   "step": lambda: {"node": vm.step(a.node, a.tid)},
-                   "explore": lambda: vm.explore(a.node, a.depth, a.states, por=a.por, sym=a.sym),
-                   "parent": lambda: {"node": a.node, "parent": vm.parent(a.node)}}[a.cmd]()
-        finally:
-            vm.close()
+        with ExitStack() as stack:
+            if a.cmd == "check": a.path = a.db or Path(stack.enter_context(tempfile.TemporaryDirectory())) / "run.db"
+            spec = json.loads(Path(a.program).read_text(encoding="utf-8-sig")) if hasattr(a, "program") else {}
+            if hasattr(a, "program") and (not isinstance(spec, dict) or set(spec) != {"program", "memory", "expected"}):
+                raise ValueError("program JSON requires program, memory, expected")
+            vm = stack.enter_context(closing(VM.create(a.path, **spec) if spec else VM(a.path)))
+            if a.cmd in ("check", "explore"):
+                out = vm.explore(getattr(a, "node", vm.root), a.depth, a.states, por=a.por, sym=a.sym)
+                if a.cmd == "check":
+                    out.update(root=vm.root, trace=vm.trace(out["node"]) if out["node"] else None)
+            elif a.cmd == "init": out = {"root": vm.root}
+            elif a.cmd == "inspect": out = vm.state(a.node)
+            elif a.cmd == "verify": out = {"node": a.node, "valid": vm.verify(a.node)}
+            elif a.cmd == "step": out = {"node": vm.step(a.node, a.tid)}
+            elif a.cmd == "parent": out = {"node": a.node, "parent": vm.parent(a.node)}
+            else: out = vm.trace(a.node)
         print(_fmt_trace(out) if a.cmd == "trace" and not a.json else json.dumps(out, indent=2))
-        return 1 if a.cmd == "verify" and not out["valid"] else 0
+        if a.cmd == "check": return {"safe": 0, "fail": 3, "unknown": 4}[out["status"]]
+        return int(a.cmd == "verify" and not out["valid"])
     except (ValueError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

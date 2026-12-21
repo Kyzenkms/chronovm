@@ -54,14 +54,14 @@
   <circle cx="22" cy="20" r="6" fill="#ff5f56" />
   <circle cx="42" cy="20" r="6" fill="#ffbd2e" />
   <circle cx="62" cy="20" r="6" fill="#27c93f" />
-  <text x="440" y="24" text-anchor="middle" class="title">chronovm — Code Olympics Winter 2026 · Sprint (297/300 lines · stdlib only)</text>
+  <text x="440" y="24" text-anchor="middle" class="title">chronovm — Code Olympics Winter 2026 · Sprint (300/300 lines · stdlib only)</text>
   <rect x="772" y="10" width="90" height="20" rx="10" fill="#1f2937" stroke="#3fb950" stroke-width="1" />
   <text x="817" y="24" text-anchor="middle" class="title" fill="#3fb950">VERIFIED</text>
 
   <!-- Terminal Body -->
   <g class="mono" xml:space="preserve">
     <text x="22" y="68" class="ln l1"><tspan class="prompt">$</tspan> <tspan class="cmd">python sprint_count.py</tspan></text>
-    <text x="22" y="88" class="ln l2"><tspan class="ok">   297  chronovm.py  ·  TOTAL of 300: inside the limit</tspan> <tspan class="dim">(0 lines &gt; 120, 0 semicolons)</tspan></text>
+    <text x="22" y="88" class="ln l2"><tspan class="ok">   300  chronovm.py  ·  TOTAL of 300: inside the limit</tspan> <tspan class="dim">(0 lines &gt; 120, 0 semicolons)</tspan></text>
 
     <text x="22" y="118" class="ln l3"><tspan class="prompt">$</tspan> <tspan class="cmd">python chronovm.py init pb.db examples/peterson_broken.json</tspan></text>
     <text x="22" y="138" class="ln l4"><tspan class="dim">root:</tspan> <tspan class="fg">665a01eb037f...</tspan> <tspan class="dim">(SHA-256 content-addressed SQLite WAL+FULL DAG)</tspan></text>

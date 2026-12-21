@@ -2,11 +2,11 @@
 
 # ChronoVM
 
-**Time-travel concurrency debugger and bounded model checker in 297 lines of Python.**
+**Find a failing thread schedule, replay it and check the fix in CI. 300 lines of standard-library Python.**
 
 [![CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml/badge.svg?style=flat-square)](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
-[![Sprint](https://img.shields.io/badge/sprint-297%20%2F%20300%20lines-2ea043?style=flat-square)](sprint_count.py)
-[![Tests](https://img.shields.io/badge/tests-42%20passing-2ea043?style=flat-square)](tests/)
+[![Sprint](https://img.shields.io/badge/sprint-300%20%2F%20300%20lines-2ea043?style=flat-square)](sprint_count.py)
+[![Tests](https://img.shields.io/badge/tests-48%20passing-2ea043?style=flat-square)](tests/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none%20%28stdlib%29-0969da?style=flat-square)](chronovm.py)
 
 [How to Run](#how-to-run) · [Build](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) · [Key Decisions](#key-decisions) · [Benchmarks](#benchmarks) · [Verification](#verification) · [AI Use](#ai-use)
@@ -21,9 +21,44 @@
 
 ChronoVM executes 1–4 thread shared-memory programs into an immutable, **SHA-256 content-addressed SQLite DAG** (`WAL` · `FULL` · `FK`). You can **reproduce** any interleaving, **rewind and fork** alternate schedules, **verify** root-to-node integrity on every read/write/explore, **trace** `WW` / `WR` / `RW` conflicts with replayable schedules, and cut state-space explosion by **up to 98.94% (54.6× smaller DB)** with static **CFG-POR + thread-symmetry reduction**.
 
+## Check a model in one command
+
+Two workers see one ticket left. Both pass the availability check. One worker can decrement the count after the other has already sold the ticket. Can inventory go negative?
+
+Run each command independently from the current source checkout. The first deliberately exits 3.
+
+```sh
+python chronovm.py check examples/ticket_broken.json --por --sym --db ticket.db
+python chronovm.py check examples/ticket_fixed.json --por --sym
+```
+
+The broken model reaches **−1** instead of **0** in 28 visited states. The fixed model uses a single atomic compare-and-swap from 1 to 0. Its search finishes in 7 states. This checks final inventory only. A ticketing system also needs a separate guarantee that exactly one buyer gets a confirmation.
+
+| Exit | Meaning | Action |
+|---|---|---|
+| 0 | safe | All reachable terminal states satisfy the expected value under this model. |
+| 3 | fail | Read `trace.schedule` and `trace.steps` in stdout. |
+| 4 | unknown | Raise `--depth` (default 32) or `--states` (default 10000) and repeat. |
+| 1 / 2 | Input, database or usage error | Read stderr and correct the command. |
+
+Only exit 0 should pass a CI job. The JSON report includes the root, status, visited count and failing node if found. Use a fresh `--db` filename to preserve the search. Without it the database is temporary. To see a saved failure as text, replace NODE with the report's node ID and run `python chronovm.py trace ticket.db NODE`. Existing nonempty files are protected.
+
+### Write your own model
+
+Copy [the fixed example](examples/ticket_fixed.json). Set `memory` to 16 signed 64-bit integers and `expected` to the required final value of slot 0. Each entry in `program` is one thread. Local registers 0–3 start at zero. Each instruction is atomic. End each thread with `["halt"]`.
+
+| Instruction | Effect |
+|---|---|
+| `["set", r, n]` / `["add", r, n]` | Assign or add a signed integer with 64-bit wrap. |
+| `["load", r, a]` / `["store", r, a]` | Read slot a into register r or write r to slot a. |
+| `["jnz", r, i]` | Jump to zero-based instruction i if r is nonzero. |
+| `["cas", r, s, a]` | If slot a equals r, write s to it. Always return the previous value in r. |
+
+Run `python chronovm.py check my_model.json` for a full search within the limits. Add `--por --sym` for reduction. A safe result says nothing about termination or code outside the model. The older `explore` command retains its original exit convention.
+
 ## Discipline
 
-**Code Olympics Winter Championship 2026 — Sprint** (`297 / 300` counted lines · `0` lines > 120 chars · `0` semicolons · `0` multi-imports · Python 3.11+ standard library only).
+**Code Olympics Winter Championship 2026 — Sprint** (`300 / 300` counted lines · `0` lines > 120 chars · `0` semicolons · `0` multi-imports · Python 3.11+ standard library only).
 
 ---
 
@@ -39,7 +74,7 @@ python sprint_count.py
 python -m unittest discover -s tests -v
 ```
 
-**Standalone build:** Download [`chronovm.pyz`](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) (18 KB, SHA-256 `e1bab546084f905746b6f5ecd71b72b811559b9c34428347815101f5323905d6`) and run `python chronovm.pyz demo demo.db`.
+**Earlier v1.0.0 build** (predates `check`, use the current source for that command). Download [`chronovm.pyz`](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) (18 KB, SHA-256 `e1bab546084f905746b6f5ecd71b72b811559b9c34428347815101f5323905d6`) and run `python chronovm.pyz demo demo.db`.
 
 `demo` creates a 2-thread lost-update program, walks both passing and failing branches, verifies both SHA-256 lineages from root, compares Full BFS against `--por` and `--por --sym`, and prints conflict counts in one JSON object.
 
@@ -47,7 +82,7 @@ python -m unittest discover -s tests -v
 <summary><b>Protocol examples</b> — Peterson's mutex, broken reorder, 4-thread CAS leader</summary>
 
 ```sh
-# Prove classic Peterson's mutual exclusion safe
+# Check the final counter in the Peterson model
 python chronovm.py init peterson.db examples/peterson.json
 python chronovm.py explore peterson.db <ROOT> --depth 64 --states 10000 --por --sym
 
@@ -111,10 +146,11 @@ Full specification: [SPEC.md](SPEC.md) · Measurements & changelog: [EVIDENCE.md
 
 ## Verification
 
-Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.13): official `sprint_count.py`, stdlib-only / `<= 120`-char / zero-semicolon checks, all **42 unit tests**, standalone `zipapp` `.pyz` build, and live CLI protocol checks.
+Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.13): official `sprint_count.py`, stdlib-only / `<= 120`-char / zero-semicolon checks, all **48 unit tests**, standalone `zipapp` `.pyz` build, and live CLI protocol checks.
 
 | Suite | Tests | Scope |
 | :--- | :---: | :--- |
+| [`test_check.py`](tests/test_check.py) | 6 | CI exits, replay, file protection and transaction rollback |
 | [`test_acceptance.py`](tests/test_acceptance.py) | 7 | Unmodified original contract suite |
 | [`test_adversarial.py`](tests/test_adversarial.py) | 14 | Bool rejection, 64-bit wrap, tampering/cycles, `os._exit(0)` crash durability, CLI exits |
 | [`test_v2_innovations.py`](tests/test_v2_innovations.py) | 7 | `cas` semantics, spinlock proof, multi-thread POR, cycle proviso, conflict traces |
@@ -131,7 +167,7 @@ Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.
 | [SPIN](https://spinroot.com/) / [Harmony](https://harmony.cs.cornell.edu/) | Full model checkers | Richer languages & liveness; no SHA-256 SQLite time-travel DAG |
 | [Coyote](https://microsoft.github.io/coyote/) / [Frontrun](https://github.com/lucaswiman/frontrun) | Runtime interleaving | Test real .NET/Python code; no persistent content-addressed proof tree |
 | [rr](https://rr-project.org/) / [Antithesis](https://antithesis.com/) | Record/replay & fuzz | Production binaries; heavy platform infrastructure |
-| **ChronoVM** | **Persistent model checker** | **297 readable stdlib lines uniting SQLite WAL+FULL+FK, replay-verified SHA-256 DAG, `cas`, CFG-POR, symmetry, and `WW`/`WR`/`RW` tracing** |
+| **ChronoVM** | **Persistent model checker** | **300 readable stdlib lines uniting SQLite WAL+FULL+FK, replay-verified SHA-256 DAG, `cas`, CFG-POR, symmetry, and `WW`/`WR`/`RW` tracing** |
 
 ---
 
@@ -148,6 +184,6 @@ Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.
 
 ## AI Use
 
-ChronoVM (`chronovm.py`), example JSON protocols, test suites (`tests/`), SVG visuals (`docs/`), CI workflow (`.github/workflows/ci.yml`), and documentation were developed with AI coding assistance during the Code Olympics Winter 2026 competition window. Every line, benchmark, mutant score, differential run, and CI check was executed and verified directly.
+ChronoVM (`chronovm.py`), example JSON protocols, test suites (`tests/`), SVG visuals (`docs/`), CI workflow (`.github/workflows/ci.yml`), and documentation were developed with AI coding assistance during the Code Olympics Winter 2026 competition window. Timing and storage measurements are from v6. See Actions for checks on the current revision.
 
 <div align="center"><sub>Code Olympics Winter Championship 2026 · Sprint Lane · Commit history tracks the full build window</sub></div>
