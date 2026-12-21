@@ -2,11 +2,11 @@
 
 # ChronoVM
 
-**Find a failing thread schedule, replay it and check the fix in CI. 300 lines of standard-library Python.**
+**Stress real scripts. Find and replay failing schedules in concurrency models. 300 lines of standard-library Python.**
 
 [![CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml/badge.svg?style=flat-square)](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
 [![Sprint](https://img.shields.io/badge/sprint-300%20%2F%20300%20lines-2ea043?style=flat-square)](sprint_count.py)
-[![Tests](https://img.shields.io/badge/tests-48%20passing-2ea043?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-56%20passing-2ea043?style=flat-square)](tests/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none%20%28stdlib%29-0969da?style=flat-square)](chronovm.py)
 
 [How to Run](#how-to-run) · [Build](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) · [Key Decisions](#key-decisions) · [Benchmarks](#benchmarks) · [Verification](#verification) · [AI Use](#ai-use)
@@ -20,6 +20,40 @@
 <br />
 
 ChronoVM executes 1–4 thread shared-memory programs into an immutable, **SHA-256 content-addressed SQLite DAG** (`WAL` · `FULL` · `FK`). You can **reproduce** any interleaving, **rewind and fork** alternate schedules, **verify** root-to-node integrity on every read/write/explore, **trace** `WW` / `WR` / `RW` conflicts with replayable schedules, and cut state-space explosion by **up to 98.94% (54.6× smaller DB)** with static **CFG-POR + thread-symmetry reduction**.
+
+## Stress a real program
+
+Use **stress** for an existing test or script and **check** for an exhaustive search of a small model within explicit bounds.
+
+```sh
+python chronovm.py stress --runs 20 --timeout 10 path/to/test.py
+python chronovm.py stress --runs 5 --exec ./my-compiled-test
+```
+
+Pass ChronoVM options before the file or executable. Arguments after it go to the target. Run only trusted, repeatable tests. Each run has your permissions and repeats file, network and other side effects. The timeout is per immediate child process. Descendants can outlive it.
+
+Python mode starts a fresh interpreter each time, adds the script directory to the import path and requests a scheduler yield before source lines in the entry script executed by new `threading` workers. Join workers before returning. Uncaught exceptions from joined threads propagate to the runner. Use explicit assertions or a failing exit code for wrong answers. Imported helpers, native code, the main thread and asyncio tasks receive no extra yields. Programs that replace tracing or thread exception hooks can bypass these checks.
+
+With `--exec`, ChronoVM simply repeats the specified command without a shell or tracing. This works for a compiled C++ test or a Java invocation. In both modes stdout and stderr remain visible. Exit 3 indicates a nonzero target exit, 4 a timeout, 1 a launch error and 2 invalid options. Exit 0 means all trials returned zero. **Stress runs do not prove safety or support deterministic replay.**
+
+### Try a lost update
+
+Save this Python test as `race.py` outside the checkout. Compare `python race.py` with `python chronovm.py stress --runs 10 race.py`. The timing is nondeterministic. A failed assertion gives the actual count. Protect the read and write together with one shared lock and repeat.
+
+```python
+import threading
+count = 0
+def worker():
+    global count
+    for _ in range(100):
+        old = count
+        count = old + 1
+
+workers = [threading.Thread(target=worker) for _ in range(2)]
+for t in workers: t.start()
+for t in workers: t.join()
+assert count == 200, f"lost update: {count} of 200"
+```
 
 ## Check a model in one command
 
@@ -74,7 +108,7 @@ python sprint_count.py
 python -m unittest discover -s tests -v
 ```
 
-**Earlier v1.0.0 build** (predates `check`, use the current source for that command). Download [`chronovm.pyz`](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) (18 KB, SHA-256 `e1bab546084f905746b6f5ecd71b72b811559b9c34428347815101f5323905d6`) and run `python chronovm.pyz demo demo.db`.
+**Earlier v1.0.0 build** (predates `stress` and `check`, use the current source for these commands). Download [`chronovm.pyz`](https://github.com/Kyzenkms/chronovm/releases/tag/v1.0.0) (18 KB, SHA-256 `e1bab546084f905746b6f5ecd71b72b811559b9c34428347815101f5323905d6`) and run `python chronovm.pyz demo demo.db`.
 
 `demo` creates a 2-thread lost-update program, walks both passing and failing branches, verifies both SHA-256 lineages from root, compares Full BFS against `--por` and `--por --sym`, and prints conflict counts in one JSON object.
 
@@ -146,10 +180,11 @@ Full specification: [SPEC.md](SPEC.md) · Measurements & changelog: [EVIDENCE.md
 
 ## Verification
 
-Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.13): official `sprint_count.py`, stdlib-only / `<= 120`-char / zero-semicolon checks, all **48 unit tests**, standalone `zipapp` `.pyz` build, and live CLI protocol checks.
+Every push runs a **6-job CI matrix** (Ubuntu & Windows × Python 3.11, 3.12, 3.13): official `sprint_count.py`, stdlib-only / `<= 120`-char / zero-semicolon checks, all **56 unit tests**, standalone `zipapp` `.pyz` build, and live CLI protocol checks.
 
 | Suite | Tests | Scope |
 | :--- | :---: | :--- |
+| [`test_stress.py`](tests/test_stress.py) | 8 | Real scripts, extra yields, arguments, exceptions, CLI exits, timeout, zipapp and external programs |
 | [`test_check.py`](tests/test_check.py) | 6 | CI exits, replay, file protection and transaction rollback |
 | [`test_acceptance.py`](tests/test_acceptance.py) | 7 | Unmodified original contract suite |
 | [`test_adversarial.py`](tests/test_adversarial.py) | 14 | Bool rejection, 64-bit wrap, tampering/cycles, `os._exit(0)` crash durability, CLI exits |

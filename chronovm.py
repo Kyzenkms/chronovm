@@ -5,6 +5,10 @@ import hashlib
 import json
 import sqlite3
 import sys
+import runpy
+import subprocess
+import threading
+import time
 import tempfile
 from contextlib import closing
 from contextlib import ExitStack
@@ -16,45 +20,37 @@ I64, MEM, REG = (MIN_I64, MAX_I64), (0, 15), (0, 3)
 DEMO_INC = [["load", 0, 0], ["add", 0, 1], ["store", 0, 0], ["halt"]]
 OPS = {"halt": (), "set": (REG, I64), "add": (REG, I64), "load": (REG, MEM), "store": (REG, MEM),
        "cas": (REG, REG, MEM)}
-def _canon(obj):
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
 
-def _digest(obj):
-    return hashlib.sha256(_canon(obj).encode("utf-8")).hexdigest()
+def _canon(obj): return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(obj): return hashlib.sha256(_canon(obj).encode("utf-8")).hexdigest()
 
 
 def _req_int(v, lo, hi, lbl):
-    # Reject bool explicitly because isinstance(True, int) is True in Python.
-    if not isinstance(v, int) or isinstance(v, bool) or (lo is not None and v < lo) or (hi is not None and v > hi):
-        raise ValueError(f"invalid {lbl}: {v!r}")
+    # Require a plain integer because bool is an int subclass.
+    if type(v) is not int or v < lo or (hi is not None and v > hi): raise ValueError(f"invalid {lbl}: {v!r}")
     return v
 
 
 def _check_mem(mem):
-    if not isinstance(mem, list) or len(mem) != 16:
-        raise ValueError("memory must be 16 ints")
+    if not isinstance(mem, list) or len(mem) != 16: raise ValueError("memory must be 16 ints")
     return [_req_int(v, MIN_I64, MAX_I64, "memory") for v in mem]
 
 
 def _check_prog(prog):
-    if not isinstance(prog, list) or not (1 <= len(prog) <= 4):
-        raise ValueError("program must have 1 to 4 threads")
-    out = []
+    if not isinstance(prog, list) or not 1 <= len(prog) <= 4: raise ValueError("expected 1-4 threads")
     for code in prog:
-        if not isinstance(code, list) or not (1 <= len(code) <= 64):
-            raise ValueError("thread must have 1 to 64 instructions")
-        thread = []
+        if not isinstance(code, list) or not 1 <= len(code) <= 64 or code[-1] != ["halt"]:
+            raise ValueError("expected 1-64 instructions ending in halt")
         for ins in code:
-            ok = isinstance(ins, list) and ins and isinstance(ins[0], str)
-            b = (REG, (0, len(code) - 1)) if ok and ins[0] == "jnz" else (OPS.get(ins[0]) if ok else None)
-            if b is None or len(ins) - 1 != len(b):
+            if not isinstance(ins, list) or not ins or not isinstance(ins[0], str):
                 raise ValueError(f"invalid instruction: {ins!r}")
-            thread.append([ins[0]] + [_req_int(x, lo, hi, ins[0]) for x, (lo, hi) in zip(ins[1:], b)])
-        if thread[-1] != ["halt"]:
-            raise ValueError("thread must end in halt")
-        out.append(thread)
-    return out
+            bounds = (REG, (0, len(code) - 1)) if ins[0] == "jnz" else OPS.get(ins[0])
+            if bounds is None or len(ins) != len(bounds) + 1: raise ValueError(f"invalid instruction: {ins!r}")
+            for x, (lo, hi) in zip(ins[1:], bounds): _req_int(x, lo, hi, ins[0])
+    return prog
 
 
 def _init_state(n, mem):
@@ -125,13 +121,11 @@ class VM:
 
     def __init__(self, path):
         self.path = Path(path)
-        if not self.path.is_file():
-            raise ValueError(f"database not found: {self.path}")
+        if not self.path.is_file(): raise ValueError(f"database not found: {self.path}")
         self._conn, self._closed = sqlite3.connect(str(self.path), isolation_level=None), False
         try:
             # Enforce FK lineage integrity, durable commits, and WAL crash consistency.
-            for pr in ("foreign_keys=ON", "synchronous=FULL", "journal_mode=WAL"):
-                self._conn.execute(f"PRAGMA {pr}")
+            for pr in ("foreign_keys=ON", "synchronous=FULL", "journal_mode=WAL"): self._conn.execute(f"PRAGMA {pr}")
             self._program, self._memory, self._expected, self.root = _parse_meta(self._conn)
         except Exception as exc:
             self.close()
@@ -144,19 +138,15 @@ class VM:
     def create(cls, path, program, memory, expected):
         prog, mem = _check_prog(program), _check_mem(memory)
         exp, target = _req_int(expected, MIN_I64, MAX_I64, "expected"), Path(path)
-        if target.exists() and (target.is_dir() or target.stat().st_size > 0):
-            raise ValueError(f"refusing to overwrite: {target}")
+        if target.is_dir() or (target.exists() and target.stat().st_size): raise ValueError(f"not empty: {target}")
         init, root = (s := _init_state(len(prog), mem)), _digest([prog, exp, s])
         meta = [("program", _canon(prog)), ("memory", _canon(mem)), ("expected", _canon(exp)), ("root", root)]
-        conn = sqlite3.connect(str(target), isolation_level=None)
-        try:
+        with closing(sqlite3.connect(str(target), isolation_level=None)) as conn:
             conn.execute("PRAGMA synchronous=FULL")
             _in_tx(conn, [("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)", ()),
                           ("CREATE TABLE nodes(id TEXT PRIMARY KEY,parent REFERENCES nodes(id),tid INT,"
                            "state TEXT NOT NULL)", ()), ("INSERT INTO meta VALUES(?,?)", meta),
                           ("INSERT INTO nodes VALUES(?,NULL,NULL,?)", (root, _canon(init)))])
-        finally:
-            conn.close()
         return cls(target)
 
     def close(self):
@@ -165,8 +155,7 @@ class VM:
     def _row(self, cols, node):
         row = None if self._closed or not isinstance(node, str) else (
             self._conn.execute(f"SELECT {cols} FROM nodes WHERE id=?", (node,)).fetchone())
-        if row is None:
-            raise ValueError(f"unknown node: {node!r}")
+        if row is None: raise ValueError(f"unknown node: {node!r}")
         return row
 
     def _key(self, st, sym):
@@ -199,15 +188,13 @@ class VM:
         # Reconstruct and replay the entire root-to-node history instead of trusting stored hashes.
         prog, mem, exp, meta_root = _parse_meta(self._conn)
         init, root = (s := _init_state(len(prog), mem)), _digest([prog, exp, s])
-        if meta_root != root or meta_root != self.root:
-            raise ValueError("root mismatch")
+        if meta_root != root or meta_root != self.root: raise ValueError("root mismatch")
         chain, seen, cur = [], set(), node
         while cur is not None:
             if cur in seen: raise ValueError("parent cycle")
             seen.add(cur)
-            row = self._row("parent,tid,state", cur)
-            chain.append((cur, *row))
-            cur = row[0]
+            chain.append((cur, *self._row("parent,tid,state", cur)))
+            cur = chain[-1][1]
         if chain[-1] != (root, None, None, _canon(init)): raise ValueError("corrupt root")
         state, prev, entries = init, root, []
         for cid, par, tid, raw in reversed(chain[:-1]):
@@ -220,11 +207,8 @@ class VM:
         return entries, exp, state
 
     def verify(self, node):
-        try:
-            self._lineage(node)
-            return True
-        except (ValueError, sqlite3.Error, json.JSONDecodeError, TypeError):
-            return False
+        try: return bool(self._lineage(node))
+        except (ValueError, sqlite3.Error, TypeError): return False
 
     def trace(self, node):
         entries, exp, final = self._lineage(node)
@@ -272,8 +256,7 @@ class VM:
                     cands = [(tid, s, k)]
                     break
             for tid, nxt, key in cands or [(t, s := _step_state(self._program, cur, t), self._key(s, sym)) for t in en]:
-                if key in seen:
-                    continue
+                if key in seen: continue
                 if dep >= max_depth or len(seen) >= max_states:
                     trunc = True
                     continue
@@ -300,8 +283,7 @@ def _run_demo(path):
     with closing(VM.create(path, [DEMO_INC, DEMO_INC], [0] * 16, 2)) as vm:
         good, bad = vm.root, vm.root
         serial, race = [0] * 4 + [1] * 4, [0, 1] * 4
-        for g, b in zip(serial, race):
-            good, bad = vm.step(good, g), vm.step(bad, b)
+        for g, b in zip(serial, race): good, bad = vm.step(good, g), vm.step(bad, b)
         found = vm.explore(vm.root)
         return {"root": vm.root, "failing_node": bad, "successful_node": good,
                 "verified": {"failing": vm.verify(bad), "successful": vm.verify(good)},
@@ -315,6 +297,10 @@ def main(argv=None):
     try:
         p = argparse.ArgumentParser(prog="chronovm")
         sub = p.add_subparsers(dest="cmd", required=True)
+        stress = sub.add_parser("stress", help="repeat trusted Python scripts with extra thread switches")
+        for key, n in (("--runs", 10), ("--timeout", 30)): stress.add_argument(key, type=int, default=n)
+        stress.add_argument("--exec", action="store_true", help="run a command directly without Python tracing")
+        stress.add_argument("script", nargs=argparse.REMAINDER)
         limits = ("--depth", "--states", "--por", "--sym")
         for name, flags in (("demo", ()), ("init", ("program",)), ("inspect", ("node",)), ("verify", ("node",)),
                             ("parent", ("node",)), ("trace", ("node", "--json")), ("step", ("node", "tid")),
@@ -326,10 +312,18 @@ def main(argv=None):
                 elif f in limits: sp.add_argument(f, type=int, default=32 if f == "--depth" else 10000)
                 else: sp.add_argument(f, type=int if f == "tid" else str)
         a = p.parse_args(argv)
-        if a.cmd == "check" and (a.depth < 0 or a.states < 1): p.error("need depth >= 0 and states >= 1")
-        if a.cmd == "demo":
-            print(json.dumps(_run_demo(a.path), indent=2))
+        if a.cmd == "stress":
+            if not a.script or min(a.runs, a.timeout) < 1: p.error("need a script and positive runs/timeout")
+            command = a.script if a.exec else [sys.executable, sys.argv[0], "_worker", *a.script]
+            for trial in range(1, a.runs + 1):
+                print(f"stress {trial}/{a.runs}", file=sys.stderr, flush=True)
+                try: subprocess.run(command, timeout=a.timeout, check=True)
+                except subprocess.TimeoutExpired: p.exit(4, f"timeout after {a.timeout}s\n")
+                except subprocess.CalledProcessError as exc: p.exit(3, f"target exited {exc.returncode}\n")
+            print(f"{a.runs} runs completed without a nonzero exit", file=sys.stderr)
             return 0
+        if a.cmd == "check" and (a.depth < 0 or a.states < 1): p.error("need depth >= 0 and states >= 1")
+        if a.cmd == "demo": return print(json.dumps(_run_demo(a.path), indent=2))
         with ExitStack() as stack:
             if a.cmd == "check": a.path = a.db or Path(stack.enter_context(tempfile.TemporaryDirectory())) / "run.db"
             spec = json.loads(Path(a.program).read_text(encoding="utf-8-sig")) if hasattr(a, "program") else {}
@@ -338,8 +332,7 @@ def main(argv=None):
             vm = stack.enter_context(closing(VM.create(a.path, **spec) if spec else VM(a.path)))
             if a.cmd in ("check", "explore"):
                 out = vm.explore(getattr(a, "node", vm.root), a.depth, a.states, por=a.por, sym=a.sym)
-                if a.cmd == "check":
-                    out.update(root=vm.root, trace=vm.trace(out["node"]) if out["node"] else None)
+                if a.cmd == "check": out.update(root=vm.root, trace=vm.trace(out["node"]) if out["node"] else None)
             elif a.cmd == "init": out = {"root": vm.root}
             elif a.cmd == "inspect": out = vm.state(a.node)
             elif a.cmd == "verify": out = {"node": a.node, "valid": vm.verify(a.node)}
@@ -349,10 +342,22 @@ def main(argv=None):
         print(_fmt_trace(out) if a.cmd == "trace" and not a.json else json.dumps(out, indent=2))
         if a.cmd == "check": return {"safe": 0, "fail": 3, "unknown": 4}[out["status"]]
         return int(a.cmd == "verify" and not out["valid"])
-    except (ValueError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    except (ValueError, OSError, sqlite3.Error) as exc: p.exit(1, f"error: {exc}\n")
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def _switch(frame, event, arg):
+    # Yield between source lines in threads started by the script.
+    if event == "line" and frame.f_code.co_filename == target: time.sleep(0)
+    return _switch
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["_worker"]:
+    target, sys.argv = sys.argv[2], sys.argv[2:]
+    sys.path.insert(0, str(Path(target).resolve().parent))
+    errors = []
+    threading.excepthook = errors.append
+    threading.settrace(_switch)
+    try: runpy.run_path(sys.argv[0], run_name="__main__")
+    finally:
+        if errors: raise errors[0].exc_value
+elif __name__ == "__main__": raise SystemExit(main())
