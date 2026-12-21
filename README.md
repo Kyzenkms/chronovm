@@ -8,7 +8,7 @@ ChronoVM checks possible thread interleavings within a small shared-memory model
 
 > **Code Olympics Winter 2026 · Sprint** — 300 counted lines, one Python file, standard library only, 10 CLI commands, 56 tests.
 
-[Download the Python build](https://raw.githubusercontent.com/Kyzenkms/chronovm/main/dist/chronovm.pyz) · [Demo script](docs/DEMO_SCRIPT.md) · [Evidence](docs/EVIDENCE.md) · [CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
+[Download the Python build](https://raw.githubusercontent.com/Kyzenkms/chronovm/main/dist/chronovm.pyz) · [Demo video](assets/chronovm-terminal-demo.mp4) · [Demo script](docs/DEMO_SCRIPT.md) · [Evidence](docs/EVIDENCE.md) · [CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
 
 ---
 
