@@ -1,16 +1,36 @@
 # ChronoVM
 
-**Two workers see one ticket left. Can both sell it?** ChronoVM finds the order of operations that drives inventory to −1. Replay the failure, then check the atomic fix.
+![ChronoVM terminal demo](assets/hero-terminal.svg)
 
-[**Download the Python build**](https://raw.githubusercontent.com/Kyzenkms/chronovm/main/dist/chronovm.pyz) · [Replay walkthrough](docs/DEMO_SCRIPT.md) · [Test results](docs/EVIDENCE.md) · [CI runs](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
+**Two buyers. One ticket. Can both win?**
 
-## Discipline
+ChronoVM checks possible thread interleavings within a small shared-memory model, finds the exact schedule that breaks it, and replays that failure step by step. It can also stress real Python scripts with extra thread switches.
 
-**Code Olympics Winter 2026 · Sprint** — 300 counted lines in [one Python file](chronovm.py), standard library only. Stress real Python scripts or search small shared-memory models for a failing thread schedule.
+> **Code Olympics Winter 2026 · Sprint** — 300 counted lines, one Python file, standard library only, 10 CLI commands, 56 tests.
 
-## How to run
+[Download the Python build](https://raw.githubusercontent.com/Kyzenkms/chronovm/main/dist/chronovm.pyz) · [Demo script](docs/DEMO_SCRIPT.md) · [Evidence](docs/EVIDENCE.md) · [CI](https://github.com/Kyzenkms/chronovm/actions/workflows/ci.yml)
 
-Use Python 3.11–3.13 with SQLite. No package installation is needed. From a fresh folder, run these commands individually. If your interpreter is named `python3`, use that throughout.
+---
+
+## The problem
+
+![Ticket race](assets/ticket-race.svg)
+
+Race bugs hide in timing. Run the program 100 times and it passes; run it once in production and inventory goes to **−1**. Normal testing samples schedules. ChronoVM explores them.
+
+## The solution
+
+![Architecture](assets/architecture.svg)
+
+1. **Model** concurrent threads as small JSON programs, or point `stress` at a real Python script.
+2. **Explore** interleavings with BFS, partial-order reduction (POR) and thread symmetry.
+3. **Record** every state in SQLite with a SHA-256 lineage chain.
+4. **Verdict:** `fail` with a replayable counterexample, `safe` within the model, or `unknown` if limits cut the search short.
+5. **Replay** the failing schedule with conflict annotations (RW / WW / WR).
+
+## Try it in 30 seconds
+
+Python 3.11–3.13, no installs.
 
 ```sh
 git clone https://github.com/Kyzenkms/chronovm.git
@@ -19,25 +39,49 @@ python chronovm.py check examples/ticket_broken.json --por --sym
 python chronovm.py check examples/ticket_fixed.json --por --sym
 ```
 
-| Model | Expected verdict | Final inventory | States visited | Exit |
-|---|---|---|---:|---:|
-| Separate check and decrement | `fail` | −1 on the reported schedule | 28 | 3 |
-| Atomic compare-and-swap | `safe` | 0 at every reachable terminal state | 7 | 0 |
+| Model | Verdict | Inventory | States visited | Exit |
+|---|---|---:|---:|---:|
+| Separate check + decrement | `fail` | −1 | 28 | 3 |
+| Atomic compare-and-swap | `safe` | 0 | 7 | 0 |
 
-**Exit 3 is intentional.** Look at `trace.steps` in the first report. Both workers pass the availability check before either writes. The model checks inventory only. Confirming which buyer got the ticket would require another property.
+Exit **3 is intentional** — it means ChronoVM found the bug. Inspect `trace.steps` in the JSON report: both buyers pass the availability check before either writes.
 
-**Run a Python test twice** — `python chronovm.py stress --runs 2 tests/test_acceptance.py`. For a threaded example, try the [lost-update test](docs/SPEC.md#try-a-lost-update). Use trusted scripts only, since each run repeats their side effects.
+## Why it's fast
 
-**Try the build** — From the repo root, run `python dist/chronovm.pyz demo demo.db`. If you downloaded the build alone, run `python chronovm.pyz demo demo.db` beside it. The demo saves a passing and a failing schedule. Use a fresh database filename each time.
+![Benchmark](assets/benchmark.svg)
 
-**Verify the checkout** — Run `python sprint_count.py` and `python -m unittest discover -s tests -q`. Expect 300 counted lines and 56 passing tests.
+POR skips schedules that cannot change the outcome; symmetry collapses identical threads. On the 4-thread CAS leader election: **5,265 → 56 states (−98.94%)**, same verdict.
 
-## Key decisions
+## Commands
 
-- **Real scripts and models answer different questions.** [Stress mode](docs/SPEC.md#stress-a-real-program) adds scheduling opportunities in Python worker threads. A clean run means no observed failure. The model checker returns `unknown` if limits cut the search short without finding a failure. A `safe` verdict covers the final inventory condition, not termination.
-- **Keep the failing schedule.** Pass `--db` to save a SQLite execution tree. ChronoVM replays the path from the root and checks the stored states and hashes before showing a trace.
-- **Skip equivalent work.** Partial-order reduction and thread symmetry reduced the four-worker leader-election search from [5,265 states to 56](docs/EVIDENCE.md) with the same verdict.
+```text
+check    prove / refute a model          stress   shake a real Python script
+demo     built-in failing + safe demo    trace    replay a saved failure
+init     create an execution database    step     advance one thread
+explore  search from a saved state       inspect  show a stored state
+parent   walk lineage backwards          verify   check hash lineage
+```
+
+```sh
+python chronovm.py stress --runs 3 race.py     # flags before the script
+python chronovm.py demo demo.db                 # fresh db name each run
+python dist/chronovm.pyz demo demo.db           # packaged build
+```
+
+## Verify the checkout
+
+```sh
+python sprint_count.py                      # expect 300 / 300
+python -m unittest discover -s tests -q     # expect 56 tests OK
+```
+
+## Honest limitations
+
+- `check` proves properties **within the model**: 1–4 threads, 16 memory cells, final `mem[0]` condition. It does not prove termination, and a livelock/infinite loop can read `safe` on that condition.
+- `stress` is a shake-out, not a proof. A clean run means no failure was observed; it can miss races and large loops can hit its timeout.
+- Sequential-consistency interleavings only — no weak-memory model.
+- Use trusted scripts with `stress`: each run repeats their side effects.
 
 ## AI use
 
-We used ChatGPT and Codex to develop and revise the checker, write test cases, investigate failures, package the CLI and prepare documentation. The [test suite](tests/) compares search strategies, injects defects and checks replay. [Verification details](docs/EVIDENCE.md) distinguish model tests from real-script trials.
+ChatGPT and Codex were used to develop and revise the checker, write tests, investigate failures, package the CLI and prepare documentation. The test suite compares search strategies, injects defects and checks replay; see [Evidence](docs/EVIDENCE.md).

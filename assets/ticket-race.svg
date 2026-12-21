@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340" role="img" aria-label="Ticket race inventory minus one">
+<style>.t{font-family:system-ui,sans-serif;font-size:24px;font-weight:800;fill:#E6EDF3}.s{font-family:ui-monospace,monospace;font-size:16px;fill:#C9D1D9}.r{fill:#F85149;font-weight:800}.g{fill:#3FB950;font-weight:800}</style>
+<rect width="960" height="340" rx="18" fill="#0D1117"/>
+<text x="32" y="52" class="t">Two buyers. One ticket. Both pass the check.</text>
+<text x="32" y="110" class="s">Buyer A  load inventory = 1   ✓ available</text>
+<text x="32" y="155" class="s">Buyer B  load inventory = 1   ✓ available</text>
+<text x="32" y="200" class="s">Buyer A  store inventory = 0  sold</text>
+<text x="32" y="245" class="s">Buyer B  store inventory = <tspan class="r">−1  oversold · fail · exit 3</tspan></text>
+<text x="32" y="302" class="s">Atomic CAS fix → <tspan class="g">safe · visited 7 · exit 0</tspan></text></svg>

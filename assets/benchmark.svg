@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" role="img" aria-label="CAS leader 5265 to 56 states">
+<style>.t{font-family:system-ui,sans-serif;font-size:26px;font-weight:800;fill:#E6EDF3}.s{font-family:ui-monospace,monospace;font-size:15px;fill:#8B949E}.v{font-family:ui-monospace,monospace;font-size:20px;font-weight:700;fill:#E6EDF3}.g{font-family:system-ui,sans-serif;font-size:34px;font-weight:800;fill:#3FB950}</style>
+<rect width="960" height="360" rx="18" fill="#0D1117"/>
+<text x="32" y="56" class="t">4-thread CAS leader election</text>
+<text x="32" y="86" class="s">Same verdict. Far fewer states with POR + thread symmetry.</text>
+<text x="32" y="140" class="v">Full search</text><rect x="32" y="156" width="860" height="34" rx="8" fill="#F85149"/><text x="892" y="140" text-anchor="end" class="v">5,265</text>
+<text x="32" y="238" class="v">POR + symmetry</text><rect x="32" y="254" width="24" height="34" rx="8" fill="#3FB950"/><text x="892" y="238" text-anchor="end" class="v">56</text>
+<text x="32" y="332" class="g">−98.94% states explored</text></svg>
